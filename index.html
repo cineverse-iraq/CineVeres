@@ -1913,28 +1913,22 @@ function tmdbAdaptive(url, kind) {
     const wanted = kind === 'poster' ? 'w500' : (typeof CV_VERY_LOW_POWER !== 'undefined' && CV_VERY_LOW_POWER) ? 'w780' : (typeof CV_LOW_POWER !== 'undefined' && CV_LOW_POWER) ? 'w1280' : 'w1280';
     return u.replace(/\/t\/p\/(original|w\d+)\//, `/t/p/${wanted}/`);
 }
-// مفاتيح TMDB وOMDb وFanart لا تُضمّن في HTML المنشور. الطلبات تمر عبر واجهة خلفية.
-// يمكن للمشرف تغيير عنوانها من window.CINADAM_METADATA_API أو localStorage دون تعديل الكود.
-const CINADAM_METADATA_API = String(
-    (typeof window !== 'undefined' && window.CINADAM_METADATA_API) ||
-    (typeof localStorage !== 'undefined' && localStorage.getItem('cinadam_metadata_api')) ||
-    'https://europe-west1-mnste-36ca4.cloudfunctions.net/metadataApi'
-).trim().replace(/\/+$/, '');
-function metadataApiUrl(path, params) {
-    const cleanPath = String(path || '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
-    const usp = new URLSearchParams(params || {});
-    return `${CINADAM_METADATA_API}/${cleanPath}${usp.toString() ? '?' + usp.toString() : ''}`;
-}
+const TMDB_API_KEY = 'a1ab2b7d22e16c6c20e9e419b8f1c098';
+function getTmdbKey() { return TMDB_API_KEY; }
 async function tmdbFetch(path, params) {
+    const key = getTmdbKey();
+    if (!key)
+        throw new Error('الرجاء إدخال مفتاح TMDB أولًا');
+    const usp = new URLSearchParams(Object.assign({ api_key: key }, params || {}));
     let res;
     try {
-        res = await fetch(metadataApiUrl(`tmdb/${path}`, params), { headers: { Accept: 'application/json' } });
+        res = await fetch(`https://api.themoviedb.org/3/${path}?${usp.toString()}`);
     }
     catch (e) {
-        throw new Error('تعذر الاتصال بخدمة بيانات TMDB — تحقق من اتصال الإنترنت');
+        throw new Error('تعذر الاتصال بـ TMDB — تحقق من الإنترنت');
     }
-    if (res.status === 401 || res.status === 403)
-        throw new Error('تعذّر التحقق من خدمة TMDB الخلفية');
+    if (res.status === 401)
+        throw new Error('مفتاح TMDB غير صحيح');
     if (res.status === 404)
         throw new Error('لم يتم العثور على هذا المعرف في TMDB');
     if (!res.ok)
@@ -1954,24 +1948,27 @@ async function fetchTmdbEpisodeRating(sourceId, seasonNumber, episodeNumber) {
     if (!Number.isFinite(rating) || rating <= 0) return '';
     return rating.toFixed(1);
 }
+const OMDB_API_KEY = '52191abb';
 async function omdbFetch(params) {
+    const usp = new URLSearchParams(Object.assign({ apikey: OMDB_API_KEY }, params || {}));
     let res;
     try {
-        res = await fetch(metadataApiUrl('omdb', params || {}), { headers: { Accept: 'application/json' } });
+        res = await fetch(`https://www.omdbapi.com/?${usp.toString()}`);
     }
     catch (e) {
-        throw new Error('تعذر الاتصال بخدمة OMDb الخلفية');
+        throw new Error('تعذر الاتصال بـ OMDb');
     }
     if (!res.ok)
         throw new Error('خطأ من OMDb (رمز ' + res.status + ')');
     return res.json();
 }
+const FANART_API_KEY = '4c496b546faecfec345fe324b30456c6';
 async function fetchFanartData(tvdbId) {
     const out = { tv: [], seasons: {} };
-    if (!tvdbId)
+    if (!FANART_API_KEY || !tvdbId)
         return out;
     try {
-        const res = await fetch(metadataApiUrl(`fanart/tv/${tvdbId}`), { headers: { Accept: 'application/json' } });
+        const res = await fetch(`https://webservice.fanart.tv/v3/tv/${tvdbId}?api_key=${FANART_API_KEY}`);
         if (!res.ok)
             return out;
         const d = await res.json();
@@ -7851,6 +7848,425 @@ function getSubtitleProgress(title) {
     const episodes = (title.seasons || []).flatMap(se => Array.isArray(se.episodes) ? se.episodes : []);
     return { done: episodes.filter(ep => normalizeSubtitleUrl(ep.subtitleUrl || '')).length, total: episodes.length };
 }
+/* ═════════ سحب جماعي: 1000 فيلم / 1000 مسلسل ═════════
+   يعتمد بالكامل على دوال الموقع الموجودة (TMDB + OMDb + سينمانا + محرك الترجمة)
+   بدون تغيير أو حذف أي API. الحفظ بنفس شكل الحفظ اليدوي من نموذج الرفع. */
+const BULK = { running: false, stop: false, kind: '', current: '', stats: null, log: [], listeners: new Set(), titles: [], user: null };
+function bulkEmit() { BULK.listeners.forEach(fn => { try { fn(); } catch (_) { } }); }
+function bulkLog(msg, tone) {
+    BULK.log.unshift({ t: Date.now(), msg: String(msg), tone: tone || '' });
+    if (BULK.log.length > 80) BULK.log.length = 80;
+    bulkEmit();
+}
+function bulkSetCurrent(msg) { BULK.current = String(msg || ''); bulkEmit(); }
+const bulkSleep = ms => new Promise(r => setTimeout(r, ms));
+function bulkNorm(s) {
+    return String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, 'and').replace(/[^a-z0-9\u0600-\u06ff]+/g, '');
+}
+function bulkLoadTried(key) {
+    try { return new Set(JSON.parse(localStorage.getItem('cinadam_bulk_' + key) || '[]')); } catch (_) { return new Set(); }
+}
+function bulkSaveTried(key, set) {
+    try { localStorage.setItem('cinadam_bulk_' + key, JSON.stringify(Array.from(set).slice(-20000))); } catch (_) { }
+}
+// فهرس الأعمال الموجودة حتى لا نكرر عملًا موجودًا (بالمعرّف أو بالاسم+السنة)
+function bulkIndexTitles(titles) {
+    const ids = new Set(), names = new Set();
+    (titles || []).forEach(t => {
+        const k = t.type === 'movie' ? 'm' : 's';
+        [t.sourceId, t.imdbId, t.tmdbId].forEach(v => {
+            v = String(v || '').toLowerCase();
+            if (v) ids.add(/^tt\d+$/.test(v) ? v : `${k}:${v}`);
+        });
+        if (t.name) names.add(`${bulkNorm(t.name)}|${t.year || ''}|${k}`);
+    });
+    return { ids, names };
+}
+function bulkIsDup(index, k, tmdbId, name, year) {
+    return index.ids.has(`${k}:${tmdbId}`) || index.names.has(`${bulkNorm(name)}|${year || ''}|${k}`);
+}
+function bulkMarkSaved(index, k, payload) {
+    [payload.sourceId, payload.imdbId, payload.tmdbId].forEach(v => {
+        v = String(v || '').toLowerCase();
+        if (v) index.ids.add(/^tt\d+$/.test(v) ? v : `${k}:${v}`);
+    });
+    index.names.add(`${bulkNorm(payload.name)}|${payload.year || ''}|${k}`);
+}
+async function bulkTmdbPage(kind, sort, page) {
+    const media = kind === 'movie' ? 'movie' : 'tv';
+    const today = new Date().toISOString().slice(0, 10);
+    const params = { language: 'en-US', page: String(page), include_adult: 'false' };
+    if (sort === 'top') {
+        params.sort_by = 'vote_average.desc';
+        params['vote_count.gte'] = media === 'movie' ? '1000' : '300';
+    } else if (sort === 'new') {
+        params.sort_by = media === 'movie' ? 'primary_release_date.desc' : 'first_air_date.desc';
+        params['vote_count.gte'] = media === 'movie' ? '50' : '20';
+    } else {
+        params.sort_by = 'popularity.desc';
+        params['vote_count.gte'] = media === 'movie' ? '100' : '50';
+    }
+    if (media === 'movie') params['primary_release_date.lte'] = today; else params['first_air_date.lte'] = today;
+    let lastErr = null;
+    for (let i = 0; i < 3; i++) {
+        try {
+            const d = await tmdbFetch(`discover/${media}`, params);
+            return { results: d.results || [], totalPages: Math.min(Number(d.total_pages) || 1, 500) };
+        } catch (e) { lastErr = e; await bulkSleep(1200 * (i + 1)); }
+    }
+    throw lastErr || new Error('تعذر جلب قائمة TMDB');
+}
+// مطابقة نتيجة سينمانا مع العمل: نفس الاسم (إنجليزي/أصلي) والسنة ±1
+function bulkPickCinemana(list, names, year) {
+    const wanted = names.map(bulkNorm).filter(Boolean);
+    const wy = parseInt(year, 10);
+    let best = null, bestScore = 0;
+    for (const r of (list || [])) {
+        const cands = [r.en_title, r.title, r.name, r.ar_title, r.original_title].map(bulkNorm).filter(Boolean);
+        if (!cands.some(c => wanted.includes(c))) continue;
+        const ry = parseInt(cinemanaYear(r), 10);
+        let score = 2;
+        if (ry && wy) {
+            const d = Math.abs(ry - wy);
+            score = d === 0 ? 4 : d === 1 ? 3 : 0;
+        }
+        if (score > bestScore) { best = r; bestScore = score; }
+    }
+    return bestScore >= 2 ? best : null;
+}
+async function bulkFindCinemana(names, kind, year) {
+    const uniq = Array.from(new Set(names.map(n => String(n || '').trim()).filter(Boolean)));
+    for (const nm of uniq) {
+        const list = await cinemanaSearch(nm, kind === 'movie' ? 'movie' : 'tv');
+        const hit = bulkPickCinemana(list, uniq, year);
+        if (hit) return hit;
+    }
+    return null;
+}
+function bulkSeasonsPayload(seasons) {
+    return (seasons || []).map(s => ({
+        number: Number(s.number) || 1,
+        year: Number(s.year) || null,
+        poster: (s.poster || '').trim(),
+        episodeThumbnail: (s.episodeThumbnail || '').trim(),
+        episodes: (s.episodes || []).map(e => {
+            const linked = !!e.cinemanaId;
+            return {
+                number: Number(e.number) || 1, title: (e.title || '').trim(),
+                videoUrl: linked ? '' : normalizeVideoUrl((e.videoUrl || '').trim()),
+                videoSources: linked ? [] : normalizeVideoSources(e.videoSources),
+                playbackProvider: linked ? 'cinemana' : (e.playbackProvider || (isVidApiUrl(e.videoUrl) ? 'vidapi' : '')),
+                subtitleUrl: normalizeSubtitleUrl(e.subtitleUrl || ''), subtitlePublicUrl: String(e.subtitlePublicUrl || '').trim(),
+                subtitleOffset: Number(e.subtitleOffset) || 0, cinemanaId: String(e.cinemanaId || '').trim(),
+                imdb: (e.imdb || '').trim(), tmdbRating: (e.tmdbRating || '').trim(), rt: (e.rt || '').trim(),
+                trimStart: Number(e.trimStart) || 0, trimEnd: Number(e.trimEnd) || 0, introStart: Number(e.introStart) || 0, introEnd: Number(e.introEnd) || 0,
+                fitMobile: e.fitMobile || 'contain', fitDesktop: e.fitDesktop || 'contain', crop: e.crop || {}, finality: e.finality || 'none'
+            };
+        })
+    }));
+}
+function bulkBasePayload(kind, imp, status) {
+    const p = imp.patch || {};
+    return {
+        name: String(p.name || '').trim(),
+        type: kind === 'movie' ? 'movie' : 'series',
+        year: Number(p.year) || null,
+        genres: String(p.genresText || '').split(',').map(s => s.trim()).filter(Boolean),
+        poster: String(p.poster || '').trim(),
+        backdrop: String(p.backdrop || '').trim(),
+        description: String(p.description || '').trim(),
+        director: String(p.director || '').trim(),
+        writer: String(p.writer || '').trim(),
+        imdbRating: String(p.imdbRating || '').trim(),
+        rtRating: '',
+        featured: false,
+        status: status === 'draft' ? 'draft' : 'published',
+        sourceId: imp.sourceId || '',
+        imdbId: imp.imdbId || '',
+        tmdbId: String(imp.tmdbId || ''),
+        createdAt: Date.now(),
+        likes: 0,
+        views: 0,
+    };
+}
+// يرجع: { result: 'saved' | 'skip' | 'dup' , note }
+async function bulkProcessItem(kind, item, opts, ctx) {
+    const isMovie = kind === 'movie';
+    const media = isMovie ? 'movie' : 'tv';
+    const tmdbId = String(item.id);
+    const enName = isMovie ? item.title : item.name;
+    const origName = isMovie ? item.original_title : item.original_name;
+    const year = String((isMovie ? item.release_date : item.first_air_date) || '').slice(0, 4);
+    if (bulkIsDup(ctx.index, isMovie ? 'm' : 's', tmdbId, enName, year)) return { result: 'dup' };
+
+    // 1) سينمانا أولًا: نتجنب صرف طلبات TMDB/OMDb على أعمال غير متوفرة للمشاهدة
+    bulkSetCurrent(`${enName} — البحث في سينمانا...`);
+    let cin = null, cinemanaEpisodesList = [];
+    try {
+        cin = await bulkFindCinemana([enName, origName], kind, year);
+        ctx.cinErrors = 0;
+    } catch (e) {
+        ctx.cinErrors = (ctx.cinErrors || 0) + 1;
+        const err = new Error('CIN_PROXY');
+        err.cinProxy = true;
+        throw err;
+    }
+    const nb = cin ? String(cin.nb || cin.id || cin._id || '') : '';
+    if (!nb && opts.requireCinemana) return { result: 'skip', note: 'غير موجود في سينمانا' };
+
+    let movieSources = [];
+    if (nb && isMovie) {
+        try { movieSources = cinemanaVideoSources(await cinemanaVideos(nb, 'movie')); } catch (_) { movieSources = []; }
+        if (!movieSources.length && opts.requireCinemana) return { result: 'skip', note: 'سينمانا لم تُرجع مصدر فيديو' };
+    }
+    if (nb && !isMovie) {
+        try { cinemanaEpisodesList = await cinemanaEpisodes(nb); } catch (_) { cinemanaEpisodesList = []; }
+        if (!cinemanaEpisodesList.length && opts.requireCinemana) return { result: 'skip', note: 'سينمانا لم تُرجع حلقات' };
+    }
+
+    // 2) بيانات كاملة: بوستر/خلفية/وصف/نوع/مخرج/كاتب/تقييم IMDb/مواسم وحلقات وتقييماتها
+    bulkSetCurrent(`${enName} — جلب البيانات والتقييمات...`);
+    const imp = await importFromTmdb(`https://www.themoviedb.org/${media}/${tmdbId}`, isMovie ? 'movie' : 'series', {
+        withEpisodes: !isMovie,
+        onProgress: m => bulkSetCurrent(`${enName} — ${m}`),
+    });
+    if (imp.imdbId && ctx.index.ids.has(String(imp.imdbId).toLowerCase())) return { result: 'dup' };
+    if ((imp.notes || []).some(n => /limit|حد|تعذّر جلب تقييم/i.test(n)) && !ctx.omdbWarned) {
+        ctx.omdbWarned = true;
+        bulkLog('تنبيه: OMDb ما رجّع تقييم IMDb لبعض الأعمال (غالبًا انتهى الحد اليومي للمفتاح المجاني). الأعمال تنحفظ والتقييم يبقى فارغ.', 'warn');
+    }
+
+    let payload = bulkBasePayload(kind, imp, opts.status);
+    if (!payload.name) throw new Error('بدون اسم من TMDB');
+    if (!payload.imdbRating) ctx.stats.noRating++;
+
+    if (isMovie) {
+        Object.assign(payload, {
+            videoUrl: '', videoSources: [],
+            subtitleUrl: '', subtitlePublicUrl: '', subtitleOffset: 0,
+            cinemanaId: nb, playbackProvider: nb ? 'cinemana' : '',
+            trimStart: 0, trimEnd: 0, introStart: 0, introEnd: 0, fitMobile: 'contain', fitDesktop: 'contain', crop: {},
+            seasons: [],
+        });
+        if (!nb && movieSources.length) { payload.videoSources = movieSources; payload.videoUrl = movieSources[0].url; }
+    } else {
+        let seasons = imp.patch.seasons || [];
+        if (nb && cinemanaEpisodesList.length) {
+            seasons = await enrichTmdbSeasonsWithCinemana(seasons, cinemanaEpisodesList, m => bulkSetCurrent(`${enName} — ${m}`));
+        }
+        payload.seasons = bulkSeasonsPayload(seasons);
+        payload.videoUrl = '';
+        const linked = payload.seasons.reduce((n, s) => n + s.episodes.filter(e => e.cinemanaId).length, 0);
+        const total = payload.seasons.reduce((n, s) => n + s.episodes.length, 0);
+        if (!total) return { result: 'skip', note: 'بدون حلقات في TMDB' };
+        if (!linked && opts.requireCinemana) return { result: 'skip', note: 'ما انربطت أي حلقة بسينمانا' };
+        payload._linked = linked; payload._total = total;
+    }
+
+    // 3) الترجمة العربية (نفس محرك الترجمة الموجود: سينمانا ثم SubDL ثم OpenSubtitles ثم Subscene)
+    if (opts.subtitles) {
+        bulkSetCurrent(`${payload.name} — جلب الترجمة العربية...`);
+        try {
+            const ids = [payload.imdbId, payload.tmdbId].filter(Boolean);
+            const prepared = await prepareSubtitlesForPublish(payload, payload.sourceId, m => bulkSetCurrent(`${payload.name} — ${m}`), ids);
+            payload = prepared.payload;
+            if (prepared.failed) ctx.stats.subFail += prepared.failed;
+            if (isMovie && !payload.subtitleUrl && opts.requireSubtitle) return { result: 'skip', note: 'بدون ترجمة عربية' };
+        } catch (e) {
+            bulkLog(`${payload.name}: تعذر تجهيز الترجمة (${e && e.message ? e.message : 'خطأ'}) — انحفظ بدونها`, 'warn');
+        }
+    }
+    const linkedCount = payload._linked, totalCount = payload._total;
+    delete payload._linked; delete payload._total;
+
+    await db.ref('titles').push(payload);
+    bulkMarkSaved(ctx.index, isMovie ? 'm' : 's', payload);
+    return { result: 'saved', name: payload.name, year: payload.year, linked: linkedCount, total: totalCount };
+}
+async function bulkRun(kind, opts) {
+    if (BULK.running) return;
+    BULK.running = true; BULK.stop = false; BULK.kind = kind; BULK.current = '';
+    BULK.stats = { saved: 0, skipped: 0, dup: 0, failed: 0, scanned: 0, noRating: 0, subFail: 0, target: opts.target };
+    BULK.log = [];
+    bulkEmit();
+    const label = kind === 'movie' ? 'أفلام' : 'مسلسلات';
+    const stateKey = `${kind}_${opts.sort}`;
+    const tried = opts.restart ? new Set() : bulkLoadTried(stateKey);
+    const ctx = { index: bulkIndexTitles(BULK.titles), stats: BULK.stats, cinErrors: 0, omdbWarned: false };
+    bulkLog(`بدأ سحب ${opts.target} من ${label}...`, 'ok');
+    let page = 1, totalPages = 500, exhausted = false, inflight = 0;
+    const queue = [];
+    let pageLock = Promise.resolve();
+    const loadMore = async () => {
+        if (page > totalPages) { exhausted = true; return; }
+        const d = await bulkTmdbPage(kind, opts.sort, page);
+        totalPages = d.totalPages;
+        page++;
+        d.results.forEach(it => { if (it && it.id && !tried.has(String(it.id))) queue.push(it); });
+        if (!d.results.length) exhausted = true;
+    };
+    const nextItem = () => {
+        const p = pageLock.then(async () => {
+            while (!queue.length && !exhausted && !BULK.stop) await loadMore();
+            return queue.shift() || null;
+        });
+        pageLock = p.catch(() => { });
+        return p;
+    };
+    const worker = async () => {
+        while (!BULK.stop) {
+            if (BULK.stats.saved + inflight >= opts.target) {
+                if (inflight === 0) break;
+                await bulkSleep(400);
+                continue;
+            }
+            inflight++;
+            let item = null;
+            try {
+                item = await nextItem();
+                if (!item) { inflight--; break; }
+                BULK.stats.scanned++;
+                let r;
+                try {
+                    r = await bulkProcessItem(kind, item, opts, ctx);
+                } catch (e) {
+                    if (e && e.cinProxy) {
+                        if (ctx.cinErrors >= 5) {
+                            BULK.stop = true;
+                            bulkLog('توقف السحب: ما اشتغل بروكسي سينمانا. شغّل server.js وتأكد من شبكة Earthlink ثم اضغط "متابعة".', 'err');
+                        }
+                        inflight--;
+                        continue;
+                    }
+                    BULK.stats.failed++;
+                    bulkLog(`فشل: ${(kind === 'movie' ? item.title : item.name) || item.id} — ${e && e.message ? e.message : 'خطأ'}`, 'err');
+                    tried.add(String(item.id));
+                    bulkSaveTried(stateKey, tried);
+                    inflight--;
+                    continue;
+                }
+                tried.add(String(item.id));
+                bulkSaveTried(stateKey, tried);
+                if (r.result === 'saved') {
+                    BULK.stats.saved++;
+                    const extra = kind === 'movie' ? '' : ` — ${r.linked}/${r.total} حلقة مربوطة`;
+                    bulkLog(`✓ ${r.name} (${r.year || '—'})${extra}`, 'ok');
+                } else if (r.result === 'dup') {
+                    BULK.stats.dup++;
+                } else {
+                    BULK.stats.skipped++;
+                    bulkLog(`تخطي: ${(kind === 'movie' ? item.title : item.name)} — ${r.note}`, '');
+                }
+            } catch (e) {
+                // خطأ من جلب صفحة TMDB نفسها
+                BULK.stop = true;
+                bulkLog('توقف السحب: ' + (e && e.message ? e.message : 'خطأ في TMDB'), 'err');
+            }
+            inflight--;
+            bulkEmit();
+            await bulkSleep(150);
+        }
+    };
+    try {
+        const n = Math.max(1, Math.min(kind === 'movie' ? 4 : 2, Number(opts.workers) || 1));
+        await Promise.all(Array.from({ length: n }, () => worker()));
+    } finally {
+        const s = BULK.stats;
+        const stopped = BULK.stop;
+        BULK.running = false; BULK.stop = false; BULK.current = '';
+        bulkLog(`${stopped ? 'تم الإيقاف' : 'اكتمل السحب'} — انحفظ ${s.saved} من ${label} (تخطي ${s.skipped}، مكرر ${s.dup}، فشل ${s.failed})`, stopped ? 'warn' : 'ok');
+        try { logAuditAction(BULK.user, `سحب جماعي (${label})`, `انحفظ ${s.saved} — تخطي ${s.skipped}، فشل ${s.failed}`); } catch (_) { }
+        try { showToast(`انتهى السحب الجماعي: انحفظ ${s.saved} من ${label}`); } catch (_) { }
+        bulkEmit();
+    }
+}
+function BulkImportPanel({ titles, currentUser }) {
+    const [, force] = useState(0);
+    const [open, setOpen] = useState(false);
+    const [target, setTarget] = useState(1000);
+    const [sort, setSort] = useState('popular');
+    const [status, setStatus] = useState('published');
+    const [subtitles, setSubtitles] = useState(true);
+    const [requireCinemana, setRequireCinemana] = useState(true);
+    const [requireSubtitle, setRequireSubtitle] = useState(false);
+    const [workers, setWorkers] = useState(2);
+    BULK.titles = titles || [];
+    BULK.user = currentUser;
+    useEffect(() => {
+        const fn = () => force(x => x + 1);
+        BULK.listeners.add(fn);
+        return () => { BULK.listeners.delete(fn); };
+    }, []);
+    useEffect(() => {
+        if (!BULK.running) return;
+        const warn = e => { e.preventDefault(); e.returnValue = ''; };
+        window.addEventListener('beforeunload', warn);
+        return () => window.removeEventListener('beforeunload', warn);
+    }, [BULK.running]);
+    const start = (kind, restart) => {
+        const label = kind === 'movie' ? 'فيلم' : 'مسلسل';
+        const n = Math.max(1, Math.min(5000, Number(target) || 1000));
+        const heavy = kind === 'movie' ? '' : '\nملاحظة: المسلسلات أبطأ بكثير (كل حلقة تنجلب بياناتها وتقييمها وترجمتها).';
+        if (!window.confirm(`سيتم سحب ${n} ${label} (بوستر + خلفية + وصف + تقييم + ${kind === 'movie' ? 'رابط سينمانا' : 'مواسم وحلقات'}${subtitles ? ' + ترجمة عربية' : ''}) وحفظها مباشرة في الموقع.${heavy}\nلا تغلق الصفحة أثناء السحب. متابعة؟`)) return;
+        bulkRun(kind, { target: n, sort, status, subtitles, requireCinemana, requireSubtitle, workers, restart: !!restart });
+    };
+    const s = BULK.stats;
+    const running = BULK.running;
+    const pct = s && s.target ? Math.min(100, Math.round((s.saved / s.target) * 100)) : 0;
+    const inputCls = "bg-glass-900 border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-100 outline-none focus:border-accent-cyan transition";
+    const chk = (checked, onChange, text) => React.createElement("label", { className: "flex items-center gap-2 text-[11px] font-bold text-slate-300 cursor-pointer select-none" },
+        React.createElement("input", { type: "checkbox", checked: checked, disabled: running, onChange: e => onChange(e.target.checked), className: "accent-accent-cyan w-3.5 h-3.5" }),
+        text);
+    const stat = (label, value) => React.createElement("div", { key: label, className: "glass-card rounded-xl px-3 py-2 border border-white/10 text-center min-w-[78px]" },
+        React.createElement("p", { className: "text-sm font-black text-white" }, value),
+        React.createElement("p", { className: "text-[10px] text-slate-400 font-bold" }, label));
+    return (React.createElement("div", { className: "glass-card rounded-2xl p-4 border border-accent-cyan/25 mb-5" },
+        React.createElement("button", { type: "button", onClick: () => setOpen(o => !o), className: "w-full flex items-center justify-between gap-2 text-right" },
+            React.createElement("span", { className: "text-[13px] font-black text-accent-cyan flex items-center gap-1.5" },
+                React.createElement(Icon, { name: "sparkles", className: "w-4 h-4" }),
+                "سحب جماعي: 1000 فيلم / 1000 مسلسل بكل البيانات"),
+            React.createElement("span", { className: "text-[11px] text-slate-400 font-bold" }, running ? 'جاري السحب...' : (open ? 'إخفاء' : 'فتح'))),
+        (open || running) && React.createElement("div", { className: "mt-4" },
+            React.createElement("div", { className: "flex flex-wrap items-end gap-3 mb-3" },
+                React.createElement("div", null,
+                    React.createElement("label", { className: "text-[11px] font-bold text-slate-300 block mb-1" }, "العدد"),
+                    React.createElement("input", { type: "number", min: 1, max: 5000, value: target, disabled: running, onChange: e => setTarget(e.target.value), className: inputCls + " w-24" })),
+                React.createElement("div", null,
+                    React.createElement("label", { className: "text-[11px] font-bold text-slate-300 block mb-1" }, "الترتيب"),
+                    React.createElement("select", { value: sort, disabled: running, onChange: e => setSort(e.target.value), className: inputCls },
+                        React.createElement("option", { value: "popular", className: "bg-glass-950" }, "الأكثر شعبية"),
+                        React.createElement("option", { value: "top", className: "bg-glass-950" }, "الأعلى تقييمًا"),
+                        React.createElement("option", { value: "new", className: "bg-glass-950" }, "الأحدث"))),
+                React.createElement("div", null,
+                    React.createElement("label", { className: "text-[11px] font-bold text-slate-300 block mb-1" }, "حالة النشر"),
+                    React.createElement("select", { value: status, disabled: running, onChange: e => setStatus(e.target.value), className: inputCls },
+                        React.createElement("option", { value: "published", className: "bg-glass-950" }, "منشور"),
+                        React.createElement("option", { value: "draft", className: "bg-glass-950" }, "مسودة"))),
+                React.createElement("div", null,
+                    React.createElement("label", { className: "text-[11px] font-bold text-slate-300 block mb-1" }, "عدد المعالجات بنفس الوقت"),
+                    React.createElement("select", { value: workers, disabled: running, onChange: e => setWorkers(Number(e.target.value)), className: inputCls },
+                        [1, 2, 3, 4].map(n => React.createElement("option", { key: n, value: n, className: "bg-glass-950" }, n))))),
+            React.createElement("div", { className: "flex flex-wrap gap-x-5 gap-y-2 mb-4" },
+                chk(subtitles, setSubtitles, "جلب الترجمة العربية لكل عمل"),
+                chk(requireCinemana, setRequireCinemana, "تخطي الأعمال غير الموجودة في سينمانا (حتى يكون كل عمل قابل للتشغيل)"),
+                chk(requireSubtitle, setRequireSubtitle, "تخطي الأفلام بدون ترجمة عربية")),
+            React.createElement("div", { className: "flex flex-wrap gap-2.5 mb-3" },
+                React.createElement("button", { type: "button", disabled: running, onClick: () => start('movie'), className: "px-5 py-2.5 rounded-xl bg-accent-red hover:bg-accent-redHover text-white text-xs font-bold transition disabled:opacity-40" }, `سحب ${Number(target) || 1000} فيلم`),
+                React.createElement("button", { type: "button", disabled: running, onClick: () => start('series'), className: "px-5 py-2.5 rounded-xl bg-accent-cyan text-glass-950 text-xs font-bold hover:brightness-110 transition disabled:opacity-40" }, `سحب ${Number(target) || 1000} مسلسل`),
+                running && React.createElement("button", { type: "button", onClick: () => { BULK.stop = true; bulkLog('جاري الإيقاف بعد إنهاء الأعمال الجارية...', 'warn'); }, className: "px-5 py-2.5 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-300 text-xs font-bold hover:bg-rose-500/30 transition" }, "إيقاف"),
+                !running && React.createElement("button", { type: "button", onClick: () => start('movie', true), title: "يمسح قائمة الأعمال المتخطّاة ويبدأ الأفلام من الأول", className: "px-3 py-2.5 rounded-xl glass-card border border-white/10 text-slate-300 text-[11px] font-bold hover:text-white transition" }, "إعادة الأفلام من الأول"),
+                !running && React.createElement("button", { type: "button", onClick: () => start('series', true), title: "يمسح قائمة الأعمال المتخطّاة ويبدأ المسلسلات من الأول", className: "px-3 py-2.5 rounded-xl glass-card border border-white/10 text-slate-300 text-[11px] font-bold hover:text-white transition" }, "إعادة المسلسلات من الأول")),
+            s && React.createElement("div", null,
+                React.createElement("div", { className: "h-2 rounded-full bg-glass-900 overflow-hidden border border-white/5 mb-3" },
+                    React.createElement("div", { className: "h-full bg-accent-cyan transition-all", style: { width: pct + '%' } })),
+                React.createElement("div", { className: "flex flex-wrap gap-2 mb-3" },
+                    stat('انحفظ', `${s.saved}/${s.target}`), stat('تم فحصه', s.scanned), stat('تخطي', s.skipped), stat('مكرر', s.dup), stat('فشل', s.failed), stat('بلا تقييم', s.noRating), stat('ترجمة ناقصة', s.subFail)),
+                running && BULK.current && React.createElement("p", { className: "text-[11px] text-accent-cyan font-bold mb-2 truncate" }, BULK.current),
+                React.createElement("div", { className: "max-h-52 overflow-y-auto rounded-xl bg-glass-950/60 border border-white/5 p-2.5 space-y-1" },
+                    BULK.log.map((l, i) => React.createElement("p", { key: l.t + '-' + i, className: `text-[11px] font-medium ${l.tone === 'ok' ? 'text-emerald-400' : l.tone === 'warn' ? 'text-amber-400' : l.tone === 'err' ? 'text-rose-400' : 'text-slate-400'}` }, l.msg)))),
+            React.createElement("p", { className: "text-[10px] text-slate-500 mt-3 leading-relaxed" }, "يحتاج server.js شغّال وشبكة Earthlink (سينمانا). يمكنك الإيقاف ثم المتابعة لاحقًا: الأعمال المنتهية تُتخطّى تلقائيًا. تقييم IMDb يجي من OMDb (مفتاحه المجاني محدود يوميًا)."))));
+}
+
 function AdminPanel({ currentUser, titles, onOpenAuth, moderators }) {
     const [tab, setTab] = useState('content');
     const [contentType, setContentType] = useState('movie');
@@ -7907,6 +8323,7 @@ function AdminPanel({ currentUser, titles, onOpenAuth, moderators }) {
             ], active: tab, onChange: (k) => { setTab(k); if (k === 'content')
                 setEditing(null); }, trackClassName: "bg-accent-cyan shadow-[0_0_15px_rgba(0,240,255,0.4)]", getButtonClassName: (isActive) => `px-5 py-2.5 rounded-xl text-sm font-bold ${isActive ? 'text-glass-950' : 'text-slate-300 hover:text-white hover:bg-white/5'}` }),
         tab === 'content' && (editing ? (React.createElement(AdminContentForm, { initial: editing === 'new' ? null : editing, defaultType: contentType, onDone: () => setEditing(null) })) : (React.createElement("div", null,
+            isFullAdmin && React.createElement(BulkImportPanel, { titles: titles, currentUser: currentUser }),
             React.createElement(SlidingTabs, { containerClassName: "flex gap-1.5 mb-5 bg-glass-900/80 p-1.5 rounded-2xl border border-white/5", items: [['movie', 'أفلام'], ['series', 'مسلسلات'], ['anime', 'أنمي']].map(([k, l]) => ({
                     key: k, render: () => (React.createElement(React.Fragment, null,
                         l,
