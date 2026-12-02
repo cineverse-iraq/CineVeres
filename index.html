@@ -8659,6 +8659,24 @@ function AdminPanel({ currentUser, titles, onOpenAuth, moderators }) {
         showToast('تم حذف العمل بنجاح');
         setDeleteTarget(null);
     };
+    const handleDeleteAll = async () => {
+        const list = titles.filter(t => t.type === contentType);
+        if (!list.length) { showToast('ماكو أعمال لحذفها بهذا التصنيف'); return; }
+        const sure = window.prompt(`سيتم حذف ${list.length} من ${TYPE_PLURAL[contentType]} نهائيًا ولا يمكن التراجع عن هذا.\nاكتب كلمة "حذف" بالضبط للتأكيد:`);
+        if (sure !== 'حذف') { if (sure !== null) showToast('تم الإلغاء — الكلمة غير مطابقة'); return; }
+        showToast(`جاري حذف ${list.length} من ${TYPE_PLURAL[contentType]}...`);
+        let done = 0, failed = 0;
+        for (const t of list) {
+            try {
+                await db.ref(`titles/${t.id}`).remove();
+                await db.ref(`comments/${t.id}`).remove();
+                await db.ref(`ratings/${t.id}`).remove();
+                done++;
+            } catch (e) { failed++; }
+        }
+        logAuditAction(currentUser, `حذف الكل (${TYPE_PLURAL[contentType]})`, `${done} عمل${failed ? ' — فشل حذف ' + failed : ''}`);
+        showToast(failed ? `تم حذف ${done}، وفشل حذف ${failed}` : `تم حذف ${done} من ${TYPE_PLURAL[contentType]} بنجاح`);
+    };
     const togglePublish = async (t) => {
         const willPublish = t.status !== 'published';
         if (!willPublish) {
@@ -8715,6 +8733,9 @@ function AdminPanel({ currentUser, titles, onOpenAuth, moderators }) {
                     "\u0631\u0641\u0639 ",
                     TYPE_LABELS[contentType],
                     " \u062C\u062F\u064A\u062F"),
+                isFullAdmin && titles.filter(t => t.type === contentType).length > 0 && React.createElement("button", { onClick: handleDeleteAll, className: "flex items-center gap-2 px-5 py-3 rounded-2xl bg-rose-500/15 border border-rose-500/40 hover:bg-rose-500/25 font-bold text-sm text-rose-300 hover:text-rose-200 transition" },
+                    React.createElement(Icon, { name: "trash", className: "w-4 h-4" }),
+                    `\u062D\u0630\u0641 \u0643\u0644 ${TYPE_PLURAL[contentType]} (${titles.filter(t => t.type === contentType).length})`),
                 React.createElement("div", { className: "relative flex-1 min-w-[180px]" },
                     React.createElement(Icon, { name: "search", className: "w-4 h-4 absolute top-1/2 -translate-y-1/2 right-3.5 text-slate-400" }),
                     React.createElement("input", { value: query, onChange: e => setQuery(e.target.value), placeholder: "\u0628\u062D\u062B \u0636\u0645\u0646 \u0647\u0630\u0627 \u0627\u0644\u0642\u0633\u0645...", className: "w-full bg-glass-900 border border-white/10 rounded-2xl py-2.5 pr-10 pl-4 text-sm text-slate-100 outline-none focus:border-accent-cyan transition shadow-inner" }))),
