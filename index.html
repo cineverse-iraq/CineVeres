@@ -4847,65 +4847,7 @@ function TitleModal({ title, allTitles, currentUser, liked, onLike, onClose, onO
         ref.on('value', cb);
         return () => ref.off('value', cb);
     }, [title.id]);
-    // تعليقات الحلقة: منفصلة تمامًا عن تعليقات العمل العامة، حتى لا يرى من يشاهد
-    // حلقة مبكرة تعليقات حلقات لاحقة (حماية من حرق الأحداث على مستوى الحلقة).
-    const epKey = (playingMeta && isSeries && playingSeasonNumber != null && playingMeta.number != null)
-        ? `${playingSeasonNumber}-${playingMeta.number}` : '';
-    useEffect(() => {
-        setEpCommentText('');
-        if (!epKey) { setEpComments([]); return; }
-        const ref = db.ref(`episodeComments/${title.id}/${epKey}`);
-        const cb = snap => {
-            const data = snap.val();
-            const list = data ? Object.keys(data).map(k => ({ id: k, ...data[k] })) : [];
-            list.sort((a, b) => (a.date || 0) - (b.date || 0));
-            setEpComments(list);
-        };
-        ref.on('value', cb);
-        return () => ref.off('value', cb);
-    }, [title.id, epKey]);
-    const submitEpComment = async () => {
-        if (!currentUser) { onOpenAuth('login'); return; }
-        if (!epKey || !epCommentText.trim()) return;
-        await db.ref(`episodeComments/${title.id}/${epKey}`).push({ author: currentUser.name, username: currentUser.username, avatar: currentUser.avatar || '', text: epCommentText.trim(), date: Date.now(), likes: 0 });
-        setEpCommentText('');
-    };
-    const toggleEpCommentLike = (commentId, comment) => {
-        if (!currentUser) { onOpenAuth('login'); return; }
-        const userKey = sanitizeKey(currentUser.username);
-        const isLiked = !!(comment.likedBy && comment.likedBy[userKey]);
-        db.ref(`episodeComments/${title.id}/${epKey}/${commentId}/likedBy/${userKey}`).set(isLiked ? null : true);
-        db.ref(`episodeComments/${title.id}/${epKey}/${commentId}/likes`).transaction(v => Math.max(0, (v || 0) + (isLiked ? -1 : 1)));
-    };
-    const deleteEpComment = (commentId) => db.ref(`episodeComments/${title.id}/${epKey}/${commentId}`).remove();
-    const canDeleteEpComment = (c) => currentUser && (currentUser.username === c.username || currentUser.username === 'mavilovelife' || getRole(currentUser) === 'moderator');
-    const episodeCommentsNode = epKey ? React.createElement("div", { className: "dp-block" },
-        React.createElement("h3", { className: "font-black text-lg text-white flex items-center gap-2 mb-1.5" },
-            React.createElement(Icon, { name: "messageCircle", className: "w-5 h-5 text-fuchsia-400" }),
-            `تعليقات الحلقة ${playingMeta.number}`,
-            epComments.length ? ` (${epComments.length})` : ''),
-        React.createElement("p", { className: "text-[11px] text-slate-500 font-semibold mb-4" }, "تظهر هنا فقط لمن يشاهد هذه الحلقة بالذات، منفصلة عن تعليقات العمل العامة."),
-        currentUser ? (React.createElement("div", { className: "flex gap-2.5 mb-6" },
-            React.createElement("input", { value: epCommentText, onChange: e => setEpCommentText(e.target.value), onKeyDown: e => e.key === 'Enter' && submitEpComment(), placeholder: "اكتب تعليقًا على هذه الحلقة...", className: "flex-1 bg-glass-900 border border-white/10 rounded-2xl px-4 py-2.5 text-sm text-slate-100 outline-none focus:border-fuchsia-400 transition" }),
-            React.createElement("button", { onClick: submitEpComment, className: "px-5 py-2.5 rounded-xl bg-fuchsia-500 hover:brightness-110 text-xs font-bold text-white transition" }, "نشر"))) : (React.createElement("button", { onClick: () => onOpenAuth('login'), className: "w-full text-xs font-bold text-slate-300 mb-6 glass-card p-4 rounded-2xl text-center border border-white/10 hover:border-fuchsia-400 transition" }, "سجّل الدخول للتعليق على هذه الحلقة")),
-        epComments.length === 0
-            ? React.createElement("p", { className: "text-sm text-slate-500 font-medium" }, "لا توجد تعليقات على هذه الحلقة بعد.")
-            : React.createElement("div", { className: "space-y-3" }, epComments.map(c => {
-                const userKey = sanitizeKey(currentUser ? currentUser.username : '');
-                const isLiked = !!(c.likedBy && c.likedBy[userKey]);
-                return React.createElement("div", { key: c.id, className: "flex gap-3 items-start" },
-                    React.createElement("button", { onClick: () => onOpenProfile && onOpenProfile(c.username), className: "w-8 h-8 rounded-xl bg-gradient-to-tr from-fuchsia-500 to-purple-600 flex items-center justify-center text-xs font-black text-white shrink-0 shadow-md overflow-hidden" }, c.avatar ? React.createElement("img", { src: c.avatar, alt: "", className: "w-full h-full object-cover" }) : (c.author || '?').charAt(0)),
-                    React.createElement("div", { className: "flex-1 glass-card p-3.5 rounded-2xl border border-white/5" },
-                        React.createElement("div", { className: "flex items-center justify-between mb-1" },
-                            React.createElement("button", { onClick: () => onOpenProfile && onOpenProfile(c.username), className: "text-xs font-bold text-fuchsia-300 hover:underline" }, c.author),
-                            React.createElement("span", { className: "text-[10px] text-slate-500 font-mono" }, fmtDateTime(c.date))),
-                        React.createElement(BidiText, null, c.text),
-                        React.createElement("div", { className: "flex items-center gap-3 mt-2" },
-                            React.createElement("button", { onClick: () => toggleEpCommentLike(c.id, c), className: `flex items-center gap-1 text-[11px] font-bold transition ${isLiked ? 'text-rose-400' : 'text-slate-500 hover:text-rose-400'}` },
-                                React.createElement(Icon, { name: "heart", className: "w-3.5 h-3.5" }), c.likes || 0),
-                            canDeleteEpComment(c) && React.createElement("button", { onClick: () => setDeleteEpCommentTarget(c.id), className: "text-[11px] font-bold text-slate-500 hover:text-rose-400 transition" }, "حذف"))));
-            })),
-        deleteEpCommentTarget && React.createElement(ConfirmDialog, { title: "حذف هذا التعليق؟", body: "لا يمكن التراجع عن هذا الإجراء.", confirmLabel: "نعم، احذف", cancelLabel: "إلغاء", onCancel: () => setDeleteEpCommentTarget(null), onConfirm: () => { deleteEpComment(deleteEpCommentTarget); setDeleteEpCommentTarget(null); } })) : null;
+
     useEffect(() => {
         const ref = db.ref(`ratings/${title.id}`);
         const cb = snap => {
@@ -4982,6 +4924,65 @@ function TitleModal({ title, allTitles, currentUser, liked, onLike, onClose, onO
         .map(s => ({ ...s, episodes: (s.episodes || []).slice().sort((a, b) => (a.number || 0) - (b.number || 0)) }))
         .sort((a, b) => (a.number || 0) - (b.number || 0));
     const isSeries = title.type !== 'movie';
+    // تعليقات الحلقة: منفصلة تمامًا عن تعليقات العمل العامة، حتى لا يرى من يشاهد
+    // حلقة مبكرة تعليقات حلقات لاحقة (حماية من حرق الأحداث على مستوى الحلقة).
+    const epKey = (playingMeta && isSeries && playingSeasonNumber != null && playingMeta.number != null)
+        ? `${playingSeasonNumber}-${playingMeta.number}` : '';
+    useEffect(() => {
+        setEpCommentText('');
+        if (!epKey) { setEpComments([]); return; }
+        const ref = db.ref(`episodeComments/${title.id}/${epKey}`);
+        const cb = snap => {
+            const data = snap.val();
+            const list = data ? Object.keys(data).map(k => ({ id: k, ...data[k] })) : [];
+            list.sort((a, b) => (a.date || 0) - (b.date || 0));
+            setEpComments(list);
+        };
+        ref.on('value', cb);
+        return () => ref.off('value', cb);
+    }, [title.id, epKey]);
+    const submitEpComment = async () => {
+        if (!currentUser) { onOpenAuth('login'); return; }
+        if (!epKey || !epCommentText.trim()) return;
+        await db.ref(`episodeComments/${title.id}/${epKey}`).push({ author: currentUser.name, username: currentUser.username, avatar: currentUser.avatar || '', text: epCommentText.trim(), date: Date.now(), likes: 0 });
+        setEpCommentText('');
+    };
+    const toggleEpCommentLike = (commentId, comment) => {
+        if (!currentUser) { onOpenAuth('login'); return; }
+        const userKey = sanitizeKey(currentUser.username);
+        const isLiked = !!(comment.likedBy && comment.likedBy[userKey]);
+        db.ref(`episodeComments/${title.id}/${epKey}/${commentId}/likedBy/${userKey}`).set(isLiked ? null : true);
+        db.ref(`episodeComments/${title.id}/${epKey}/${commentId}/likes`).transaction(v => Math.max(0, (v || 0) + (isLiked ? -1 : 1)));
+    };
+    const deleteEpComment = (commentId) => db.ref(`episodeComments/${title.id}/${epKey}/${commentId}`).remove();
+    const canDeleteEpComment = (c) => currentUser && (currentUser.username === c.username || currentUser.username === 'mavilovelife' || getRole(currentUser) === 'moderator');
+    const episodeCommentsNode = epKey ? React.createElement("div", { className: "dp-block" },
+        React.createElement("h3", { className: "font-black text-lg text-white flex items-center gap-2 mb-1.5" },
+            React.createElement(Icon, { name: "messageCircle", className: "w-5 h-5 text-fuchsia-400" }),
+            `تعليقات الحلقة ${playingMeta.number}`,
+            epComments.length ? ` (${epComments.length})` : ''),
+        React.createElement("p", { className: "text-[11px] text-slate-500 font-semibold mb-4" }, "تظهر هنا فقط لمن يشاهد هذه الحلقة بالذات، منفصلة عن تعليقات العمل العامة."),
+        currentUser ? (React.createElement("div", { className: "flex gap-2.5 mb-6" },
+            React.createElement("input", { value: epCommentText, onChange: e => setEpCommentText(e.target.value), onKeyDown: e => e.key === 'Enter' && submitEpComment(), placeholder: "اكتب تعليقًا على هذه الحلقة...", className: "flex-1 bg-glass-900 border border-white/10 rounded-2xl px-4 py-2.5 text-sm text-slate-100 outline-none focus:border-fuchsia-400 transition" }),
+            React.createElement("button", { onClick: submitEpComment, className: "px-5 py-2.5 rounded-xl bg-fuchsia-500 hover:brightness-110 text-xs font-bold text-white transition" }, "نشر"))) : (React.createElement("button", { onClick: () => onOpenAuth('login'), className: "w-full text-xs font-bold text-slate-300 mb-6 glass-card p-4 rounded-2xl text-center border border-white/10 hover:border-fuchsia-400 transition" }, "سجّل الدخول للتعليق على هذه الحلقة")),
+        epComments.length === 0
+            ? React.createElement("p", { className: "text-sm text-slate-500 font-medium" }, "لا توجد تعليقات على هذه الحلقة بعد.")
+            : React.createElement("div", { className: "space-y-3" }, epComments.map(c => {
+                const userKey = sanitizeKey(currentUser ? currentUser.username : '');
+                const isLiked = !!(c.likedBy && c.likedBy[userKey]);
+                return React.createElement("div", { key: c.id, className: "flex gap-3 items-start" },
+                    React.createElement("button", { onClick: () => onOpenProfile && onOpenProfile(c.username), className: "w-8 h-8 rounded-xl bg-gradient-to-tr from-fuchsia-500 to-purple-600 flex items-center justify-center text-xs font-black text-white shrink-0 shadow-md overflow-hidden" }, c.avatar ? React.createElement("img", { src: c.avatar, alt: "", className: "w-full h-full object-cover" }) : (c.author || '?').charAt(0)),
+                    React.createElement("div", { className: "flex-1 glass-card p-3.5 rounded-2xl border border-white/5" },
+                        React.createElement("div", { className: "flex items-center justify-between mb-1" },
+                            React.createElement("button", { onClick: () => onOpenProfile && onOpenProfile(c.username), className: "text-xs font-bold text-fuchsia-300 hover:underline" }, c.author),
+                            React.createElement("span", { className: "text-[10px] text-slate-500 font-mono" }, fmtDateTime(c.date))),
+                        React.createElement(BidiText, null, c.text),
+                        React.createElement("div", { className: "flex items-center gap-3 mt-2" },
+                            React.createElement("button", { onClick: () => toggleEpCommentLike(c.id, c), className: `flex items-center gap-1 text-[11px] font-bold transition ${isLiked ? 'text-rose-400' : 'text-slate-500 hover:text-rose-400'}` },
+                                React.createElement(Icon, { name: "heart", className: "w-3.5 h-3.5" }), c.likes || 0),
+                            canDeleteEpComment(c) && React.createElement("button", { onClick: () => setDeleteEpCommentTarget(c.id), className: "text-[11px] font-bold text-slate-500 hover:text-rose-400 transition" }, "حذف"))));
+            })),
+        deleteEpCommentTarget && React.createElement(ConfirmDialog, { title: "حذف هذا التعليق؟", body: "لا يمكن التراجع عن هذا الإجراء.", confirmLabel: "نعم، احذف", cancelLabel: "إلغاء", onCancel: () => setDeleteEpCommentTarget(null), onConfirm: () => { deleteEpComment(deleteEpCommentTarget); setDeleteEpCommentTarget(null); } })) : null;
     // يبقى فتح العمل من أعلى التفاصيل (البانر/المعلومات)، بدون قفزة تلقائية للمواسم.
     const seasonsSectionRef = useRef(null);
     const titleModalScrollRef = useRef(null);
@@ -5936,7 +5937,7 @@ function TitleModal({ title, allTitles, currentUser, liked, onLike, onClose, onO
             mAct('list', 'قائمتي', openList),
             hasTrailer ? mAct('film', 'العرض', () => setTrailerOpen(true)) : mAct(copied ? 'check' : 'link', copied ? 'تم النسخ' : 'مشاركة', shareLink),
             mAct('flag', 'بلاغ', reportProblem)));
-    const tabDefs = [].concat(isSeries ? [['episodes', 'الحلقات']] : [], [['about', 'التفاصيل'], ['reviews', ratingList.length ? `التقييمات (${ratingList.length})` : 'التقييمات'], ['comments', comments.length ? `التعليقات (${comments.length})` : 'التعليقات']], epKey ? [['episode-comments', epComments.length ? `تعليقات الحلقة (${epComments.length})` : 'تعليقات الحلقة']] : []);
+    const tabDefs = [].concat(isSeries ? [['episodes', 'الحلقات']] : [], [['about', 'التفاصيل'], ['reviews', ratingList.length ? `التقييمات (${ratingList.length})` : 'التقييمات'], ['comments', comments.length ? `التعليقات (${comments.length})` : 'التعليقات']], epKey ? [['episode-comments', 'تعليق الحلقة']] : []);
     const activeTab = tabDefs.some(t => t[0] === tab) ? tab : tabDefs[0][0];
     const mobileTabBar = _h("div", { className: `mt-5 border-b border-white/10 ${playingUrl ? '' : 'sticky top-0 z-20 bg-glass-950/95 backdrop-blur-xl'}`, style: playingUrl ? undefined : { paddingTop: 'env(safe-area-inset-top, 0px)' } },
         _h("div", { className: "flex px-2" }, tabDefs.map(([k, label]) => _h("button", { key: k, type: "button", onClick: () => setTab(k), className: `dp-tab ${activeTab === k ? 'on' : ''}` }, label))));
