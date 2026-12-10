@@ -5229,6 +5229,22 @@ function TitleModal({ title, allTitles, currentUser, liked, onLike, onClose, onO
             throw new Error('سينمانا ما رجّعت روابط فيديو لهذه الحلقة.');
         return { url: sources[0].url, sources, sourceId: String(match.nb) };
     };
+    // تخزين الرابط المسترجَع حديثًا كنسخة احتياطية دائمة بقاعدة البيانات — مرة واحدة فقط
+    // (أول مرة ما فيه رابط محفوظ)، حتى تشتغل المشاهدة لاحقًا حتى لو تعذّر الوصول للبروكسي.
+    const cacheResolvedVideo = (kind, seasonNumber, meta, url, sources) => {
+        try {
+            if (kind === 'movie') {
+                db.ref(`titles/${title.id}`).update({ videoUrl: url, videoSources: sources }).catch(() => { });
+            } else {
+                const rawSeasons = title.seasons || [];
+                const si = rawSeasons.findIndex(s => Number(s.number) === Number(seasonNumber));
+                if (si === -1) return;
+                const ei = (rawSeasons[si].episodes || []).findIndex(e => Number(e.number) === Number(meta && meta.number));
+                if (ei === -1) return;
+                db.ref(`titles/${title.id}/seasons/${si}/episodes/${ei}`).update({ videoUrl: url, videoSources: sources }).catch(() => { });
+            }
+        } catch (_) { }
+    };
     const resolveFreshCinemanaVideo = async (meta, kind, seasonNumber) => {
         const savedId = String((meta && meta.cinemanaId) || '').trim();
         // الهاتف لا يصل لبروكسي سينمانا (localhost = الهاتف نفسه)، فإذا فشل تجديد الرابط
@@ -5238,12 +5254,14 @@ function TitleModal({ title, allTitles, currentUser, liked, onLike, onClose, onO
         try {
             if (savedId) {
                 const sources = cinemanaVideoSources(await cinemanaVideos(savedId, kind === 'movie' ? 'movie' : 'tv'));
-                if (sources.length)
+                if (sources.length) {
+                    if (!savedUrl) cacheResolvedVideo(kind, seasonNumber, meta, sources[0].url, sources);
                     return { url: sources[0].url, sources, sourceId: savedId };
+                }
             }
-            if (kind === 'movie')
-                return await recoverMovieVideo();
-            return await recoverEpisodeVideo(meta, seasonNumber);
+            const recovered = kind === 'movie' ? await recoverMovieVideo() : await recoverEpisodeVideo(meta, seasonNumber);
+            if (!savedUrl) cacheResolvedVideo(kind, seasonNumber, meta, recovered.url, recovered.sources);
+            return recovered;
         }
         catch (e) {
             if (savedUrl)
@@ -7946,10 +7964,8 @@ function AdminContentForm({ initial, defaultType, onDone }) {
             payload.subtitleOffset = Number(form.subtitleOffset) || 0;
             payload.cinemanaId = String(form.cinemanaId || '').trim();
             payload.playbackProvider = payload.cinemanaId ? 'cinemana' : (isVidApiUrl(form.videoUrl) ? 'vidapi' : (form.playbackProvider || ''));
-            if (payload.cinemanaId) {
-                payload.videoUrl = '';
-                payload.videoSources = [];
-            }
+            // ملاحظة: لا نفرّغ videoUrl/videoSources هنا حتى لو كان العمل مربوطًا بسينمانا —
+            // نتركها كما جُلبت أعلاه لتكون نسخة احتياطية تشتغل حتى لو تعذّر الوصول للبروكسي وقت المشاهدة.
             payload.trimStart = Number(form.trimStart) || 0;
             payload.trimEnd = Number(form.trimEnd) || 0;
             payload.introStart = Number(form.introStart) || 0;
@@ -8653,8 +8669,10 @@ function bulkSeasonsPayload(seasons) {
                 ...e,
                 number: Number(e.number) || 1,
                 title: (e.title || '').trim(),
-                videoUrl: linked ? '' : normalizeVideoUrl((e.videoUrl || '').trim()),
-                videoSources: linked ? [] : normalizeVideoSources(e.videoSources),
+                // نبقي videoUrl/videoSources حتى لو الحلقة مربوطة بسينمانا — تصير نسخة احتياطية
+                // تشتغل حتى لو تعذّر الوصول للبروكسي وقت المشاهدة (بدل ما تبقى فاضية).
+                videoUrl: normalizeVideoUrl((e.videoUrl || '').trim()),
+                videoSources: normalizeVideoSources(e.videoSources),
                 playbackProvider: linked ? 'cinemana' : (e.playbackProvider || (isVidApiUrl(e.videoUrl) ? 'vidapi' : '')),
                 subtitleUrl: normalizeSubtitleUrl(e.subtitleUrl || ''),
                 subtitlePublicUrl: String(e.subtitlePublicUrl || '').trim(),
@@ -8751,7 +8769,7 @@ async function bulkProcessItem(type, shape, item, opts, ctx) {
             trimStart: 0, trimEnd: 0, introStart: 0, introEnd: 0, fitMobile: 'contain', fitDesktop: 'contain', crop: {},
             seasons: [],
         });
-        if (!nb && movieSources.length) { payload.videoSources = movieSources; payload.videoUrl = movieSources[0].url; }
+        if (movieSources.length) { payload.videoSources = movieSources; payload.videoUrl = movieSources[0].url; }
     } else {
         let seasons = (imp.patch && imp.patch.seasons) || [];
         if (nb && cinemanaEpisodesList.length) {
