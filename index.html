@@ -1018,6 +1018,20 @@ async function makeSubtitlePublicUrl(subtitleUrl) {
     }
 }
 function isVidApiUrl(url) { return false; }
+let _hlsLoader = null;
+function ensureHlsJs() {
+    if (window.Hls) return Promise.resolve(window.Hls);
+    if (_hlsLoader) return _hlsLoader;
+    _hlsLoader = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js';
+        script.async = true;
+        script.onload = () => window.Hls ? resolve(window.Hls) : reject(new Error('تعذر تحميل مشغل HLS'));
+        script.onerror = () => reject(new Error('تعذر تحميل مكوّن تشغيل الفيديو'));
+        document.head.appendChild(script);
+    }).catch(err => { _hlsLoader = null; throw err; });
+    return _hlsLoader;
+}
 function buildVidApiPlaybackUrl(rawUrl) { return normalizeVideoUrl(rawUrl || ''); }
 async function subFetchWithTimeout(url, ms) {
     const ctl = new AbortController();
@@ -1237,24 +1251,6 @@ function isCinemanaPlayback(meta, url) {
     return String(m.playbackProvider || '').toLowerCase() === 'cinemana'
         || !!String(m.cinemanaId || '').trim()
         || /cinemana/i.test(String(url || ''));
-}
-// محمّل HLS المستعاد من النسخة القديمة: المشغل في نسخة 38 يستدعي ensureHlsJs()
-// عند روابط m3u8، لذلك يجب أن يبقى التعريف موجودًا داخل الصفحة ولا يعتمد على server.js.
-let _hlsLoader = null;
-function ensureHlsJs() {
-    if (window.Hls)
-        return Promise.resolve(window.Hls);
-    if (_hlsLoader)
-        return _hlsLoader;
-    _hlsLoader = new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js';
-        script.async = true;
-        script.onload = () => window.Hls ? resolve(window.Hls) : reject(new Error('تعذر تحميل مشغل HLS'));
-        script.onerror = () => reject(new Error('تعذر تحميل مكوّن تشغيل الفيديو'));
-        document.head.appendChild(script);
-    }).catch(err => { _hlsLoader = null; throw err; });
-    return _hlsLoader;
 }
 // http://localhost:8787/search
 // http://localhost:8787/info/:id
@@ -3005,7 +3001,7 @@ function Header({ currentUser, view, setView, search, setSearch, onOpenAccount, 
                         "Cina",
                         React.createElement("span", { className: "text-accent-cyan" }, "dam"))),
                 React.createElement("nav", { className: "hidden md:block" },
-                    React.createElement(SlidingTabs, { containerClassName: "flex items-center gap-1.5 bg-glass-900/80 p-1 rounded-2xl border border-white/5", items: [['home', 'الرئيسية'], ['movie', 'أفلام'], ['series', 'مسلسلات'], ['anime', 'أنمي'], ['lists', 'قوائمي']].map(([k, l]) => ({ key: k, label: l })), active: view, onChange: setView, getButtonClassName: (isActive) => `px-4 py-2 rounded-xl text-sm font-semibold ${isActive ? 'text-white' : 'text-slate-300 hover:text-white hover:bg-white/5'}` }))),
+                    React.createElement(SlidingTabs, { containerClassName: "flex items-center gap-1.5 bg-glass-900/80 p-1 rounded-2xl border border-white/5", items: [['home', 'الرئيسية'], ['movie', 'أفلام'], ['series', 'مسلسلات'], ['anime', 'أنمي'], ['feed', 'الفيد'], ['lists', 'قوائمي']].map(([k, l]) => ({ key: k, label: l })), active: view, onChange: setView, getButtonClassName: (isActive) => `px-4 py-2 rounded-xl text-sm font-semibold ${isActive ? 'text-white' : 'text-slate-300 hover:text-white hover:bg-white/5'}` }))),
             React.createElement("div", { className: "flex items-center gap-2 md:gap-3 shrink-0" },
                 React.createElement("div", { className: "relative hidden md:block md:w-72" },
                     React.createElement(Icon, { name: "search", className: "w-4 h-4 absolute top-1/2 -translate-y-1/2 right-3.5 text-slate-400" }),
@@ -3014,7 +3010,7 @@ function Header({ currentUser, view, setView, search, setSearch, onOpenAccount, 
                 React.createElement("div", { "data-mobile-search-group": true, className: "md:hidden contents" },
                     React.createElement("button", { onClick: () => setMobileSearchOpen(v => !v), className: "md:hidden w-10 h-10 rounded-2xl glass-card flex items-center justify-center text-slate-200 shrink-0" },
                         React.createElement(Icon, { name: mobileSearchOpen ? 'x' : 'search', className: "w-[18px] h-[18px]" }))),
-                currentUser && React.createElement(NotificationsBell, { currentUser: currentUser, onOpenProfile: onOpenProfile, onOpenTitle: onOpenTitleFromNotif }),
+                currentUser && React.createElement(NotificationsBell, { currentUser: currentUser, onOpenProfile: onOpenProfile, onOpenTitle: onOpenTitleFromNotif, onOpenFeed: () => setView('feed') }),
                 React.createElement("button", { onClick: onOpenAccount, className: "w-10 h-10 rounded-2xl glass-card flex items-center justify-center hover:border-accent-cyan transition shrink-0 overflow-hidden" }, currentUser && currentUser.avatar ? (React.createElement("img", { src: currentUser.avatar, alt: "", className: "w-full h-full object-cover" })) : (React.createElement(Icon, { name: "user", className: `w-5 h-5 ${currentUser ? 'text-accent-cyan' : 'text-slate-300'}` }))))),
         React.createElement("div", { "data-mobile-search-group": true, className: `mobile-search-morph md:hidden ${mobileSearchOpen ? 'open' : ''}` },
             React.createElement("div", { className: "px-3 pb-3 -mt-1" },
@@ -3023,7 +3019,7 @@ function Header({ currentUser, view, setView, search, setSearch, onOpenAccount, 
                     React.createElement("input", { ref: mobileSearchInputRef, value: search, onChange: e => setSearch(e.target.value), onFocus: () => setShowUserResults(true), onBlur: () => setTimeout(() => setShowUserResults(false), 150), placeholder: "\u0627\u0628\u062D\u062B \u0639\u0646 \u0641\u064A\u0644\u0645\u060C \u0645\u0633\u0644\u0633\u0644\u060C \u0623\u0646\u0645\u064A \u0623\u0648 \u0645\u0633\u062A\u062E\u062F\u0645...", className: "w-full bg-glass-900 border border-white/10 rounded-2xl py-2.5 pr-10 pl-4 text-sm text-slate-100 outline-none focus:border-accent-cyan focus:ring-1 focus:ring-accent-cyan transition shadow-inner" }),
                     hasUserResults && React.createElement(UserResultsDropdown, null))))));
 }
-function NotificationsBell({ currentUser, onOpenProfile, onOpenTitle }) {
+function NotificationsBell({ currentUser, onOpenProfile, onOpenTitle, onOpenFeed }) {
     const [open, setOpen] = useState(false);
     const [items, setItems] = useState([]);
     useEffect(() => {
@@ -3048,6 +3044,8 @@ function NotificationsBell({ currentUser, onOpenProfile, onOpenTitle }) {
         setOpen(false);
         if (n.titleId && onOpenTitle)
             onOpenTitle(n.titleId);
+        else if ((n.type === 'postLike' || n.type === 'postComment' || n.type === 'postMention' || n.type === 'postShare') && onOpenFeed)
+            onOpenFeed();
         else if (n.fromUsername && onOpenProfile)
             onOpenProfile(n.fromUsername);
     };
@@ -3058,6 +3056,14 @@ function NotificationsBell({ currentUser, onOpenProfile, onOpenTitle }) {
             return `رد على تعليقك: ${n.text || ''}`;
         if (n.type === 'reviewReply')
             return `رد على مراجعتك: ${n.text || ''}`;
+        if (n.type === 'postLike')
+            return 'أعجب بمنشورك';
+        if (n.type === 'postComment')
+            return `علّق على منشورك: ${n.text || ''}`;
+        if (n.type === 'postMention')
+            return `أشار إليك في منشور: ${n.text || ''}`;
+        if (n.type === 'postShare')
+            return 'شارك منشورك';
         return n.text || '';
     };
     return (React.createElement("div", { className: "relative" },
@@ -3078,7 +3084,7 @@ function NotificationsBell({ currentUser, onOpenProfile, onOpenTitle }) {
                         React.createElement("p", { className: "text-[10px] text-slate-500 font-mono mt-0.5" }, fmtDateTime(n.date)))))))))));
 }
 function MobileBottomNav({ view, setView }) {
-    const items = [['home', 'الرئيسية', 'home'], ['movie', 'أفلام', 'film'], ['series', 'مسلسلات', 'tv'], ['anime', 'أنمي', 'sparkles'], ['lists', 'قوائمي', 'list']];
+    const items = [['home', 'الرئيسية', 'home'], ['movie', 'أفلام', 'film'], ['series', 'مسلسلات', 'tv'], ['anime', 'أنمي', 'sparkles'], ['feed', 'الفيد', 'messageCircle'], ['lists', 'قوائمي', 'list']];
     const [hidden, setHidden] = useState(false);
     const lastY = useRef(0);
     const ticking = useRef(false);
@@ -4779,6 +4785,9 @@ function TitleModal({ title, allTitles, currentUser, liked, onLike, onClose, onO
     const [comments, setComments] = useState([]);
     const [replyingTo, setReplyingTo] = useState(null);
     const [replyText, setReplyText] = useState('');
+    const [epCommentText, setEpCommentText] = useState('');
+    const [epComments, setEpComments] = useState([]);
+    const [deleteEpCommentTarget, setDeleteEpCommentTarget] = useState(null);
     const [videoError, setVideoError] = useState(false);
     const [playerRetryCount, setPlayerRetryCount] = useState(0);
     const retryPlayback = () => { setVideoError(false); setPlayerRetryCount(c => c + 1); };
@@ -4838,6 +4847,65 @@ function TitleModal({ title, allTitles, currentUser, liked, onLike, onClose, onO
         ref.on('value', cb);
         return () => ref.off('value', cb);
     }, [title.id]);
+    // تعليقات الحلقة: منفصلة تمامًا عن تعليقات العمل العامة، حتى لا يرى من يشاهد
+    // حلقة مبكرة تعليقات حلقات لاحقة (حماية من حرق الأحداث على مستوى الحلقة).
+    const epKey = (playingMeta && isSeries && playingSeasonNumber != null && playingMeta.number != null)
+        ? `${playingSeasonNumber}-${playingMeta.number}` : '';
+    useEffect(() => {
+        setEpCommentText('');
+        if (!epKey) { setEpComments([]); return; }
+        const ref = db.ref(`episodeComments/${title.id}/${epKey}`);
+        const cb = snap => {
+            const data = snap.val();
+            const list = data ? Object.keys(data).map(k => ({ id: k, ...data[k] })) : [];
+            list.sort((a, b) => (a.date || 0) - (b.date || 0));
+            setEpComments(list);
+        };
+        ref.on('value', cb);
+        return () => ref.off('value', cb);
+    }, [title.id, epKey]);
+    const submitEpComment = async () => {
+        if (!currentUser) { onOpenAuth('login'); return; }
+        if (!epKey || !epCommentText.trim()) return;
+        await db.ref(`episodeComments/${title.id}/${epKey}`).push({ author: currentUser.name, username: currentUser.username, avatar: currentUser.avatar || '', text: epCommentText.trim(), date: Date.now(), likes: 0 });
+        setEpCommentText('');
+    };
+    const toggleEpCommentLike = (commentId, comment) => {
+        if (!currentUser) { onOpenAuth('login'); return; }
+        const userKey = sanitizeKey(currentUser.username);
+        const isLiked = !!(comment.likedBy && comment.likedBy[userKey]);
+        db.ref(`episodeComments/${title.id}/${epKey}/${commentId}/likedBy/${userKey}`).set(isLiked ? null : true);
+        db.ref(`episodeComments/${title.id}/${epKey}/${commentId}/likes`).transaction(v => Math.max(0, (v || 0) + (isLiked ? -1 : 1)));
+    };
+    const deleteEpComment = (commentId) => db.ref(`episodeComments/${title.id}/${epKey}/${commentId}`).remove();
+    const canDeleteEpComment = (c) => currentUser && (currentUser.username === c.username || currentUser.username === 'mavilovelife' || getRole(currentUser) === 'moderator');
+    const episodeCommentsNode = epKey ? React.createElement("div", { className: "dp-block" },
+        React.createElement("h3", { className: "font-black text-lg text-white flex items-center gap-2 mb-1.5" },
+            React.createElement(Icon, { name: "messageCircle", className: "w-5 h-5 text-fuchsia-400" }),
+            `تعليقات الحلقة ${playingMeta.number}`,
+            epComments.length ? ` (${epComments.length})` : ''),
+        React.createElement("p", { className: "text-[11px] text-slate-500 font-semibold mb-4" }, "تظهر هنا فقط لمن يشاهد هذه الحلقة بالذات، منفصلة عن تعليقات العمل العامة."),
+        currentUser ? (React.createElement("div", { className: "flex gap-2.5 mb-6" },
+            React.createElement("input", { value: epCommentText, onChange: e => setEpCommentText(e.target.value), onKeyDown: e => e.key === 'Enter' && submitEpComment(), placeholder: "اكتب تعليقًا على هذه الحلقة...", className: "flex-1 bg-glass-900 border border-white/10 rounded-2xl px-4 py-2.5 text-sm text-slate-100 outline-none focus:border-fuchsia-400 transition" }),
+            React.createElement("button", { onClick: submitEpComment, className: "px-5 py-2.5 rounded-xl bg-fuchsia-500 hover:brightness-110 text-xs font-bold text-white transition" }, "نشر"))) : (React.createElement("button", { onClick: () => onOpenAuth('login'), className: "w-full text-xs font-bold text-slate-300 mb-6 glass-card p-4 rounded-2xl text-center border border-white/10 hover:border-fuchsia-400 transition" }, "سجّل الدخول للتعليق على هذه الحلقة")),
+        epComments.length === 0
+            ? React.createElement("p", { className: "text-sm text-slate-500 font-medium" }, "لا توجد تعليقات على هذه الحلقة بعد.")
+            : React.createElement("div", { className: "space-y-3" }, epComments.map(c => {
+                const userKey = sanitizeKey(currentUser ? currentUser.username : '');
+                const isLiked = !!(c.likedBy && c.likedBy[userKey]);
+                return React.createElement("div", { key: c.id, className: "flex gap-3 items-start" },
+                    React.createElement("button", { onClick: () => onOpenProfile && onOpenProfile(c.username), className: "w-8 h-8 rounded-xl bg-gradient-to-tr from-fuchsia-500 to-purple-600 flex items-center justify-center text-xs font-black text-white shrink-0 shadow-md overflow-hidden" }, c.avatar ? React.createElement("img", { src: c.avatar, alt: "", className: "w-full h-full object-cover" }) : (c.author || '?').charAt(0)),
+                    React.createElement("div", { className: "flex-1 glass-card p-3.5 rounded-2xl border border-white/5" },
+                        React.createElement("div", { className: "flex items-center justify-between mb-1" },
+                            React.createElement("button", { onClick: () => onOpenProfile && onOpenProfile(c.username), className: "text-xs font-bold text-fuchsia-300 hover:underline" }, c.author),
+                            React.createElement("span", { className: "text-[10px] text-slate-500 font-mono" }, fmtDateTime(c.date))),
+                        React.createElement(BidiText, null, c.text),
+                        React.createElement("div", { className: "flex items-center gap-3 mt-2" },
+                            React.createElement("button", { onClick: () => toggleEpCommentLike(c.id, c), className: `flex items-center gap-1 text-[11px] font-bold transition ${isLiked ? 'text-rose-400' : 'text-slate-500 hover:text-rose-400'}` },
+                                React.createElement(Icon, { name: "heart", className: "w-3.5 h-3.5" }), c.likes || 0),
+                            canDeleteEpComment(c) && React.createElement("button", { onClick: () => setDeleteEpCommentTarget(c.id), className: "text-[11px] font-bold text-slate-500 hover:text-rose-400 transition" }, "حذف"))));
+            })),
+        deleteEpCommentTarget && React.createElement(ConfirmDialog, { title: "حذف هذا التعليق؟", body: "لا يمكن التراجع عن هذا الإجراء.", confirmLabel: "نعم، احذف", cancelLabel: "إلغاء", onCancel: () => setDeleteEpCommentTarget(null), onConfirm: () => { deleteEpComment(deleteEpCommentTarget); setDeleteEpCommentTarget(null); } })) : null;
     useEffect(() => {
         const ref = db.ref(`ratings/${title.id}`);
         const cb = snap => {
@@ -5199,17 +5267,23 @@ function TitleModal({ title, allTitles, currentUser, liked, onLike, onClose, onO
         try {
             if (title.type === 'movie') {
                 const cinemanaId = String(title.cinemanaId || '').trim();
-                let url = getSavedVideoUrl(title);
-                let sources = normalizeVideoSources(title.videoSources);
-                // المسار الطبيعي هو الرابط المحفوظ وقت السحب. نرجع للبروكسي فقط
-                // للأعمال القديمة/الناقصة التي لا تحتوي رابطًا محفوظًا.
-                if (!url) {
-                    const recovered = cinemanaId
-                        ? await resolveFreshCinemanaVideo(title, 'movie')
-                        : await recoverMovieVideo();
+                let url = '';
+                let sources = [];
+                if (cinemanaId) {
+                    const recovered = await resolveFreshCinemanaVideo(title, 'movie');
                     if (requestId !== playRequestRef.current) return;
                     url = recovered.url;
                     sources = recovered.sources;
+                }
+                else {
+                    url = getSavedVideoUrl(title);
+                    sources = normalizeVideoSources(title.videoSources);
+                    if (!url) {
+                        const recovered = await recoverMovieVideo();
+                        if (requestId !== playRequestRef.current) return;
+                        url = recovered.url;
+                        sources = recovered.sources;
+                    }
                 }
                 if (requestId !== playRequestRef.current) return;
                 setPlayingUrl(url);
@@ -5248,16 +5322,23 @@ function TitleModal({ title, allTitles, currentUser, liked, onLike, onClose, onO
         setResumeAt(requestedResume);
         try {
             const cinemanaId = String((ep && ep.cinemanaId) || '').trim();
-            let url = getSavedVideoUrl(ep);
-            let sources = normalizeVideoSources(ep.videoSources);
-            // نفس منطق الأفلام: الرابط المحفوظ أولًا، والبروكسي fallback فقط.
-            if (!url) {
-                const recovered = cinemanaId
-                    ? await resolveFreshCinemanaVideo(ep, 'tv', seasonNumber)
-                    : await recoverEpisodeVideo(ep, seasonNumber);
+            let url = '';
+            let sources = [];
+            if (cinemanaId) {
+                const recovered = await resolveFreshCinemanaVideo(ep, 'tv', seasonNumber);
                 if (requestId !== playRequestRef.current) return;
                 url = recovered.url;
                 sources = recovered.sources;
+            }
+            else {
+                url = getSavedVideoUrl(ep);
+                sources = normalizeVideoSources(ep.videoSources);
+                if (!url) {
+                    const recovered = await recoverEpisodeVideo(ep, seasonNumber);
+                    if (requestId !== playRequestRef.current) return;
+                    url = recovered.url;
+                    sources = recovered.sources;
+                }
             }
             if (requestId !== playRequestRef.current) return;
             setPlayingUrl(url);
@@ -5827,7 +5908,8 @@ function TitleModal({ title, allTitles, currentUser, liked, onLike, onClose, onO
                 episodesBody(false), seasonYearLine) : null,
             castRail ? _h("div", { className: "mt-14" }, castRail) : null,
             similarRail ? _h("div", { className: "mt-14" }, similarRail) : null,
-            _h("div", { className: "mt-16 grid lg:grid-cols-2 gap-x-14 gap-y-12 items-start" }, ratingsNode, commentsNode)));
+            _h("div", { className: "mt-16 grid lg:grid-cols-2 gap-x-14 gap-y-12 items-start" }, ratingsNode, commentsNode),
+            episodeCommentsNode && _h("div", { className: "mt-12" }, episodeCommentsNode)));
 
     // ---------- موبايل / شاشات صغيرة
     const mobileStage = playingUrl
@@ -5854,7 +5936,7 @@ function TitleModal({ title, allTitles, currentUser, liked, onLike, onClose, onO
             mAct('list', 'قائمتي', openList),
             hasTrailer ? mAct('film', 'العرض', () => setTrailerOpen(true)) : mAct(copied ? 'check' : 'link', copied ? 'تم النسخ' : 'مشاركة', shareLink),
             mAct('flag', 'بلاغ', reportProblem)));
-    const tabDefs = [].concat(isSeries ? [['episodes', 'الحلقات']] : [], [['about', 'التفاصيل'], ['reviews', ratingList.length ? `التقييمات (${ratingList.length})` : 'التقييمات'], ['comments', comments.length ? `التعليقات (${comments.length})` : 'التعليقات']]);
+    const tabDefs = [].concat(isSeries ? [['episodes', 'الحلقات']] : [], [['about', 'التفاصيل'], ['reviews', ratingList.length ? `التقييمات (${ratingList.length})` : 'التقييمات'], ['comments', comments.length ? `التعليقات (${comments.length})` : 'التعليقات']], epKey ? [['episode-comments', epComments.length ? `تعليقات الحلقة (${epComments.length})` : 'تعليقات الحلقة']] : []);
     const activeTab = tabDefs.some(t => t[0] === tab) ? tab : tabDefs[0][0];
     const mobileTabBar = _h("div", { className: `mt-5 border-b border-white/10 ${playingUrl ? '' : 'sticky top-0 z-20 bg-glass-950/95 backdrop-blur-xl'}`, style: playingUrl ? undefined : { paddingTop: 'env(safe-area-inset-top, 0px)' } },
         _h("div", { className: "flex px-2" }, tabDefs.map(([k, label]) => _h("button", { key: k, type: "button", onClick: () => setTab(k), className: `dp-tab ${activeTab === k ? 'on' : ''}` }, label))));
@@ -5864,7 +5946,9 @@ function TitleModal({ title, allTitles, currentUser, liked, onLike, onClose, onO
             ? _h("div", { className: "px-4 pt-5 pb-12 space-y-8" }, synopsis, crewRow, castRail, similarRail)
             : activeTab === 'reviews'
                 ? _h("div", { className: "px-4 pt-5 pb-12" }, ratingsNode)
-                : _h("div", { className: "px-4 pt-5 pb-12" }, commentsNode);
+                : activeTab === 'episode-comments'
+                    ? _h("div", { className: "px-4 pt-5 pb-12" }, episodeCommentsNode)
+                    : _h("div", { className: "px-4 pt-5 pb-12" }, commentsNode);
     const mobileLayout = _h("div", { className: "relative", style: { paddingBottom: 'env(safe-area-inset-bottom, 0px)' } }, mobileStage, mobileInfo, mobileTabBar, mobileTabBody);
 
     // ---------- العرض التشويقي
@@ -6508,6 +6592,267 @@ function ListCoverCollage({ list, titlesMap }) {
     }
     return (React.createElement("div", { className: "w-full aspect-[16/10] rounded-2xl overflow-hidden grid grid-cols-2 gap-[2px] bg-glass-900 border border-white/5" }, posters.slice(0, 4).map((p, i) => (React.createElement("img", { key: i, src: p, alt: "", className: `w-full h-full object-cover ${posters.length === 1 ? 'col-span-2 row-span-2' : posters.length === 3 && i === 0 ? 'row-span-2' : ''}` })))));
 }
+/* ═════════ الفيد الاجتماعي (المرحلة ١) ═════════
+   نظام منشورات مستقل تمامًا عن محرك المشاهدة: يقرأ فقط من قائمة الأعمال
+   المنشورة (titles) لعرض بطاقة مشاركة، ولا يغيّر أي بيانات أو منطق تشغيل. */
+function feedExtractHashtags(text) {
+    const set = new Set();
+    const re = /#([\u0600-\u06FFa-zA-Z0-9_]{2,30})/g;
+    let m; while ((m = re.exec(text || ''))) set.add(m[1]);
+    return Array.from(set);
+}
+function feedExtractMentions(text) {
+    const set = new Set();
+    const re = /@([a-zA-Z0-9_.]{2,30})/g;
+    let m; while ((m = re.exec(text || ''))) set.add(m[1]);
+    return Array.from(set);
+}
+// يحوّل النص إلى عناصر React، ويجعل #الوسوم و@الإشارات قابلة للضغط
+function FeedRichText({ text, onHashtag, onMention }) {
+    const parts = String(text || '').split(/([#@][\u0600-\u06FFa-zA-Z0-9_.]{2,30})/g);
+    return React.createElement("span", { className: "whitespace-pre-wrap break-words" }, parts.map((p, i) => {
+        if (p.startsWith('#')) return React.createElement("button", { key: i, onClick: () => onHashtag && onHashtag(p.slice(1)), className: "text-accent-cyan font-bold hover:underline" }, React.createElement(BidiText, null, p));
+        if (p.startsWith('@')) return React.createElement("button", { key: i, onClick: () => onMention && onMention(p.slice(1)), className: "text-fuchsia-400 font-bold hover:underline" }, React.createElement(BidiText, null, p));
+        return React.createElement(BidiText, { key: i }, p);
+    }));
+}
+function FeedShareCard({ post, onOpenTitle }) {
+    if (!post.sharedTitleId) return null;
+    return React.createElement("button", { onClick: () => onOpenTitle && onOpenTitle(post.sharedTitleId), className: "w-full flex gap-3 items-center glass-card border border-white/10 rounded-2xl p-3 mt-3 hover:border-accent-cyan/40 transition text-right" },
+        React.createElement("div", { className: "w-14 h-20 rounded-xl overflow-hidden bg-glass-800 shrink-0" }, post.sharedTitlePoster && React.createElement("img", { src: post.sharedTitlePoster, alt: "", className: "w-full h-full object-cover" })),
+        React.createElement("div", { className: "min-w-0 flex-1" },
+            React.createElement("p", { className: "text-sm font-black text-white truncate" }, React.createElement(BidiText, null, post.sharedTitleName || '')),
+            post.sharedEpisode ? React.createElement("p", { className: "text-[11px] text-accent-cyan font-bold mt-0.5" }, `الموسم ${post.sharedSeason} · الحلقة ${post.sharedEpisode}`) : null,
+            React.createElement("div", { className: "flex items-center gap-2 mt-1" },
+                post.sharedTitleYear && React.createElement("span", { className: "text-[11px] text-slate-400 font-bold" }, post.sharedTitleYear),
+                post.sharedTitleImdb && React.createElement("span", { className: "flex items-center gap-1 text-[11px] text-amber-400 font-bold" }, React.createElement(Icon, { name: "star", className: "w-3 h-3" }), post.sharedTitleImdb))));
+}
+function FeedPostComments({ postId, currentUser, onOpenAuth, onOpenProfile }) {
+    const [list, setList] = useState([]);
+    const [text, setText] = useState('');
+    useEffect(() => {
+        const ref = db.ref(`postComments/${postId}`);
+        const cb = snap => {
+            const data = snap.val();
+            const arr = data ? Object.keys(data).map(k => ({ id: k, ...data[k] })) : [];
+            arr.sort((a, b) => (a.date || 0) - (b.date || 0));
+            setList(arr);
+        };
+        ref.on('value', cb);
+        return () => ref.off('value', cb);
+    }, [postId]);
+    const submit = async () => {
+        if (!currentUser) { onOpenAuth('login'); return; }
+        if (!text.trim()) return;
+        await db.ref(`postComments/${postId}`).push({ author: currentUser.name, username: currentUser.username, avatar: currentUser.avatar || '', text: text.trim(), date: Date.now() });
+        db.ref(`posts/${postId}/commentCount`).transaction(v => (v || 0) + 1);
+        setText('');
+    };
+    const canDelete = (c) => currentUser && (currentUser.username === c.username || currentUser.username === 'mavilovelife');
+    const remove = (id) => { db.ref(`postComments/${postId}/${id}`).remove(); db.ref(`posts/${postId}/commentCount`).transaction(v => Math.max(0, (v || 0) - 1)); };
+    return React.createElement("div", { className: "mt-3 border-t border-white/5 pt-3 space-y-2.5" },
+        currentUser && React.createElement("div", { className: "flex gap-2" },
+            React.createElement("input", { value: text, onChange: e => setText(e.target.value), onKeyDown: e => e.key === 'Enter' && submit(), placeholder: "اكتب تعليقًا...", className: "flex-1 bg-glass-900 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-slate-100 outline-none focus:border-accent-cyan transition" }),
+            React.createElement("button", { onClick: submit, className: "px-3.5 py-2 rounded-xl bg-accent-cyan text-glass-950 text-[11px] font-bold hover:brightness-110 transition" }, "نشر")),
+        list.map(c => React.createElement("div", { key: c.id, className: "flex gap-2 items-start" },
+            React.createElement("button", { onClick: () => onOpenProfile && onOpenProfile(c.username), className: "w-6 h-6 rounded-lg bg-gradient-to-tr from-accent-cyan to-blue-600 flex items-center justify-center text-[10px] font-black text-glass-950 overflow-hidden shrink-0" }, c.avatar ? React.createElement("img", { src: c.avatar, className: "w-full h-full object-cover" }) : (c.author || '?').charAt(0)),
+            React.createElement("div", { className: "flex-1 min-w-0" },
+                React.createElement("p", { className: "text-[11px]" }, React.createElement("button", { onClick: () => onOpenProfile && onOpenProfile(c.username), className: "font-bold text-slate-200 hover:underline" }, c.author), " ", React.createElement(BidiText, null, c.text)),
+                canDelete(c) && React.createElement("button", { onClick: () => remove(c.id), className: "text-[10px] text-slate-500 hover:text-rose-400 font-bold" }, "حذف")))));
+}
+function FeedPostCard({ post, currentUser, isSaved, onOpenAuth, onOpenTitle, onOpenProfile, onHashtag, onDeleted }) {
+    const [showComments, setShowComments] = useState(false);
+    const [revealed, setRevealed] = useState(false);
+    const [editing, setEditing] = useState(false);
+    const [editText, setEditText] = useState(post.text || '');
+    const userKey = sanitizeKey(currentUser ? currentUser.username : '');
+    const isLiked = !!(post.likedBy && post.likedBy[userKey]);
+    const isMine = currentUser && currentUser.username === post.authorUsername;
+    const isAdmin = currentUser && currentUser.username === 'mavilovelife';
+    const toggleLike = () => {
+        if (!currentUser) { onOpenAuth('login'); return; }
+        db.ref(`posts/${post.id}/likedBy/${userKey}`).set(isLiked ? null : true);
+        db.ref(`posts/${post.id}/likes`).transaction(v => Math.max(0, (v || 0) + (isLiked ? -1 : 1)));
+        if (!isLiked && post.authorUsername && post.authorUsername !== currentUser.username) {
+            pushNotification(post.authorUsername, { type: 'postLike', fromUsername: currentUser.username, fromName: currentUser.name, fromAvatar: currentUser.avatar || '' });
+        }
+    };
+    const toggleSave = () => {
+        if (!currentUser) { onOpenAuth('login'); return; }
+        db.ref(`savedPosts/${userKey}/${post.id}`).set(isSaved ? null : true);
+    };
+    const saveEdit = async () => {
+        if (!editText.trim()) return;
+        await db.ref(`posts/${post.id}`).update({ text: editText.trim(), editedAt: Date.now() });
+        setEditing(false);
+    };
+    const removePost = async () => {
+        if (!window.confirm('حذف هذا المنشور نهائيًا؟')) return;
+        await db.ref(`posts/${post.id}`).remove();
+        await db.ref(`postComments/${post.id}`).remove();
+        onDeleted && onDeleted(post.id);
+    };
+    const repost = async () => {
+        if (!currentUser) { onOpenAuth('login'); return; }
+        await db.ref('posts').push({
+            authorUsername: currentUser.username, authorName: currentUser.name, authorAvatar: currentUser.avatar || '',
+            text: '', date: Date.now(), likes: 0, commentCount: 0,
+            repostOf: post.id, repostAuthorName: post.authorName, repostAuthorUsername: post.authorUsername, repostText: post.text || '',
+            sharedTitleId: post.sharedTitleId || null, sharedTitleName: post.sharedTitleName || null, sharedTitlePoster: post.sharedTitlePoster || null,
+            sharedTitleYear: post.sharedTitleYear || null, sharedTitleImdb: post.sharedTitleImdb || null, sharedSeason: post.sharedSeason || null, sharedEpisode: post.sharedEpisode || null,
+        });
+        if (post.authorUsername && post.authorUsername !== currentUser.username) {
+            pushNotification(post.authorUsername, { type: 'postShare', fromUsername: currentUser.username, fromName: currentUser.name, fromAvatar: currentUser.avatar || '' });
+        }
+    };
+    const reportPost = () => {
+        if (!currentUser) { onOpenAuth('login'); return; }
+        const reason = window.prompt('سبب الإبلاغ عن هذا المنشور (اختياري):', '');
+        if (reason === null) return;
+        db.ref(`postReports/${post.id}/${userKey}`).set({ by: currentUser.username, reason: reason || '', date: Date.now() });
+        showToast('تم إرسال البلاغ، شكرًا لك');
+    };
+    return React.createElement("div", { className: "glass-card border border-white/10 rounded-2xl p-4" },
+        post.repostOf && React.createElement("p", { className: "flex items-center gap-1.5 text-[11px] text-slate-500 font-bold mb-2" }, React.createElement(Icon, { name: "link", className: "w-3 h-3" }), `أعاد ${post.authorName} نشر منشور ${post.repostAuthorName || ''}`),
+        React.createElement("div", { className: "flex items-start gap-3" },
+            React.createElement("button", { onClick: () => onOpenProfile && onOpenProfile(post.authorUsername), className: "w-10 h-10 rounded-2xl bg-gradient-to-tr from-accent-cyan to-blue-600 flex items-center justify-center text-sm font-black text-glass-950 overflow-hidden shrink-0" }, post.authorAvatar ? React.createElement("img", { src: post.authorAvatar, className: "w-full h-full object-cover" }) : (post.authorName || '?').charAt(0)),
+            React.createElement("div", { className: "min-w-0 flex-1" },
+                React.createElement("div", { className: "flex items-center justify-between gap-2" },
+                    React.createElement("button", { onClick: () => onOpenProfile && onOpenProfile(post.authorUsername), className: "font-bold text-sm text-white hover:underline truncate" }, post.authorName),
+                    React.createElement("span", { className: "text-[10px] text-slate-500 font-mono shrink-0" }, fmtDateTime(post.date))),
+                editing
+                    ? React.createElement("div", { className: "mt-2" },
+                        React.createElement("textarea", { value: editText, onChange: e => setEditText(e.target.value), rows: 3, className: "w-full bg-glass-900 border border-white/10 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none focus:border-accent-cyan" }),
+                        React.createElement("div", { className: "flex gap-2 mt-2" },
+                            React.createElement("button", { onClick: saveEdit, className: "px-3 py-1.5 rounded-lg bg-accent-cyan text-glass-950 text-[11px] font-bold" }, "حفظ"),
+                            React.createElement("button", { onClick: () => { setEditing(false); setEditText(post.text || ''); }, className: "px-3 py-1.5 rounded-lg glass-card text-[11px] font-bold text-slate-300" }, "إلغاء")))
+                    : (post.isSpoiler && !revealed
+                        ? React.createElement("button", { onClick: () => setRevealed(true), className: "mt-2 w-full text-right rounded-xl border border-amber-500/30 bg-amber-500/5 p-3" },
+                            React.createElement("span", { className: "flex items-center gap-1.5 text-[11px] font-bold text-amber-400" }, React.createElement(Icon, { name: "eyeOff", className: "w-3.5 h-3.5" }), "هذا المنشور قد يحتوي على حرق أحداث — اضغط للإظهار"))
+                        : React.createElement("div", { className: "mt-1.5 text-sm text-slate-200 leading-relaxed" }, React.createElement(FeedRichText, { text: post.text, onHashtag: onHashtag, onMention: onOpenProfile }))),
+                post.image && (!post.isSpoiler || revealed) && React.createElement("img", { src: post.image, alt: "", className: "mt-3 w-full max-h-96 object-cover rounded-xl border border-white/10" }),
+                (!post.isSpoiler || revealed) && React.createElement(FeedShareCard, { post: post, onOpenTitle: onOpenTitle }),
+                React.createElement("div", { className: "flex items-center gap-4 mt-3.5 flex-wrap" },
+                    React.createElement("button", { onClick: toggleLike, className: `flex items-center gap-1.5 text-xs font-bold transition ${isLiked ? 'text-rose-400' : 'text-slate-400 hover:text-rose-400'}` }, React.createElement(Icon, { name: "heart", className: "w-4 h-4" }), post.likes || 0),
+                    React.createElement("button", { onClick: () => setShowComments(v => !v), className: "flex items-center gap-1.5 text-xs font-bold text-slate-400 hover:text-accent-cyan transition" }, React.createElement(Icon, { name: "messageCircle", className: "w-4 h-4" }), post.commentCount || 0),
+                    React.createElement("button", { onClick: repost, className: "flex items-center gap-1.5 text-xs font-bold text-slate-400 hover:text-accent-cyan transition" }, React.createElement(Icon, { name: "link", className: "w-4 h-4" }), "إعادة نشر"),
+                    React.createElement("button", { onClick: toggleSave, className: `flex items-center gap-1.5 text-xs font-bold transition ${isSaved ? 'text-accent-cyan' : 'text-slate-400 hover:text-accent-cyan'}` }, React.createElement(Icon, { name: "bookmark", className: "w-4 h-4" })),
+                    React.createElement("div", { className: "flex-1" }),
+                    isMine && !editing && React.createElement("button", { onClick: () => setEditing(true), className: "text-[11px] font-bold text-slate-500 hover:text-white" }, "تعديل"),
+                    (isMine || isAdmin) && React.createElement("button", { onClick: removePost, className: "text-[11px] font-bold text-slate-500 hover:text-rose-400" }, "حذف"),
+                    !isMine && React.createElement("button", { onClick: reportPost, className: "text-[11px] font-bold text-slate-500 hover:text-rose-400" }, "إبلاغ")),
+                showComments && React.createElement(FeedPostComments, { postId: post.id, currentUser: currentUser, onOpenAuth: onOpenAuth, onOpenProfile: onOpenProfile }))));
+}
+function FeedComposer({ currentUser, titles, onOpenAuth }) {
+    const [text, setText] = useState('');
+    const [isSpoiler, setIsSpoiler] = useState(false);
+    const [image, setImage] = useState('');
+    const [showImage, setShowImage] = useState(false);
+    const [shareQuery, setShareQuery] = useState('');
+    const [shareTitle, setShareTitle] = useState(null);
+    const [shareEpisode, setShareEpisode] = useState(null);
+    const [posting, setPosting] = useState(false);
+    const matches = shareQuery.trim().length > 1 ? titles.filter(t => t.name && t.name.toLowerCase().includes(shareQuery.trim().toLowerCase())).slice(0, 6) : [];
+    const submit = async () => {
+        if (!currentUser) { onOpenAuth('login'); return; }
+        if (!text.trim() && !shareTitle && !image.trim()) return;
+        setPosting(true);
+        try {
+            const payload = {
+                authorUsername: currentUser.username, authorName: currentUser.name, authorAvatar: currentUser.avatar || '',
+                text: text.trim(), isSpoiler: !!isSpoiler, image: image.trim() || null, date: Date.now(), likes: 0, commentCount: 0,
+            };
+            if (shareTitle) {
+                payload.sharedTitleId = shareTitle.id; payload.sharedTitleName = shareTitle.name; payload.sharedTitlePoster = shareTitle.poster || null;
+                payload.sharedTitleYear = shareTitle.year || null; payload.sharedTitleImdb = shareTitle.imdbRating || null;
+                if (shareEpisode) { payload.sharedSeason = shareEpisode.season; payload.sharedEpisode = shareEpisode.number; payload.sharedEpisodeTitle = shareEpisode.title || ''; }
+            }
+            const ref = await db.ref('posts').push(payload);
+            feedExtractMentions(text).forEach(u => { if (u !== currentUser.username) pushNotification(u, { type: 'postMention', fromUsername: currentUser.username, fromName: currentUser.name, fromAvatar: currentUser.avatar || '', text: text.trim().slice(0, 80) }); });
+            setText(''); setIsSpoiler(false); setImage(''); setShowImage(false); setShareTitle(null); setShareEpisode(null); setShareQuery('');
+        } finally { setPosting(false); }
+    };
+    if (!currentUser) {
+        return React.createElement("button", { onClick: () => onOpenAuth('login'), className: "w-full glass-card border border-white/10 rounded-2xl p-5 text-sm font-bold text-slate-300 hover:border-accent-cyan transition text-center" }, "سجّل الدخول لمشاركة شي مع أصدقائك");
+    }
+    return React.createElement("div", { className: "glass-card border border-white/10 rounded-2xl p-4" },
+        React.createElement("textarea", { value: text, onChange: e => setText(e.target.value), placeholder: "شو بخاطرك؟ استخدم @ للإشارة و# للوسوم...", rows: 3, className: "w-full bg-glass-900 border border-white/10 rounded-xl px-4 py-3 text-sm text-slate-100 outline-none focus:border-accent-cyan transition resize-none" }),
+        shareTitle && React.createElement("div", { className: "flex items-center gap-2 mt-2 glass-card border border-accent-cyan/30 rounded-xl p-2" },
+            React.createElement("span", { className: "text-xs font-bold text-accent-cyan flex-1 truncate" }, `مشاركة: ${shareTitle.name}${shareEpisode ? ` — م${shareEpisode.season} ح${shareEpisode.number}` : ''}`),
+            React.createElement("button", { onClick: () => { setShareTitle(null); setShareEpisode(null); }, className: "text-slate-400 hover:text-rose-400" }, React.createElement(Icon, { name: "x", className: "w-3.5 h-3.5" }))),
+        showImage && React.createElement("input", { value: image, onChange: e => setImage(e.target.value), placeholder: "رابط صورة (اختياري)...", className: "w-full mt-2 bg-glass-900 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-slate-100 outline-none focus:border-accent-cyan" }),
+        !shareTitle && React.createElement("div", { className: "relative mt-2" },
+            React.createElement("input", { value: shareQuery, onChange: e => setShareQuery(e.target.value), placeholder: "ابحث عن فيلم/مسلسل/أنمي لمشاركته...", className: "w-full bg-glass-900 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-slate-100 outline-none focus:border-accent-cyan" }),
+            matches.length > 0 && React.createElement("div", { className: "absolute z-20 top-full inset-x-0 mt-1 glass-panel border border-white/10 rounded-xl overflow-hidden max-h-56 overflow-y-auto" },
+                matches.map(t => React.createElement("button", { key: t.id, onClick: () => { setShareTitle(t); setShareQuery(''); }, className: "w-full flex items-center gap-2.5 px-3 py-2 hover:bg-white/5 text-right" },
+                    React.createElement("div", { className: "w-7 h-10 rounded bg-glass-800 overflow-hidden shrink-0" }, t.poster && React.createElement("img", { src: t.poster, className: "w-full h-full object-cover" })),
+                    React.createElement("span", { className: "text-xs font-bold text-slate-200 truncate" }, t.name))))),
+        React.createElement("div", { className: "flex items-center justify-between mt-3 flex-wrap gap-2" },
+            React.createElement("div", { className: "flex items-center gap-3 flex-wrap" },
+                React.createElement("button", { onClick: () => setShowImage(v => !v), className: "text-[11px] font-bold text-slate-400 hover:text-accent-cyan" }, "+ صورة"),
+                React.createElement("label", { className: "flex items-center gap-1.5 text-[11px] font-bold text-slate-400 cursor-pointer" },
+                    React.createElement("input", { type: "checkbox", checked: isSpoiler, onChange: e => setIsSpoiler(e.target.checked), className: "accent-amber-400 w-3.5 h-3.5" }),
+                    "يحتوي على حرق أحداث")),
+            React.createElement("button", { onClick: submit, disabled: posting, className: "px-5 py-2 rounded-xl bg-accent-cyan hover:brightness-110 text-xs font-bold text-glass-950 transition disabled:opacity-50" }, posting ? '...' : 'نشر')));
+}
+function FeedView({ currentUser, titles, onOpenAuth, onOpenTitle, onOpenProfile }) {
+    const [posts, setPosts] = useState([]);
+    const [loading, setLoading] = useState(true);
+    const [sortMode, setSortMode] = useState('latest');
+    const [followingSet, setFollowingSet] = useState({});
+    const [savedSet, setSavedSet] = useState({});
+    const [activeHashtag, setActiveHashtag] = useState('');
+    useEffect(() => {
+        const ref = db.ref('posts').limitToLast(300);
+        const cb = snap => {
+            const data = snap.val();
+            const arr = data ? Object.keys(data).map(k => ({ id: k, ...data[k] })) : [];
+            setPosts(arr);
+            setLoading(false);
+        };
+        ref.on('value', cb);
+        return () => ref.off('value', cb);
+    }, []);
+    useEffect(() => {
+        if (!currentUser) { setFollowingSet({}); return; }
+        const ref = db.ref(`following/${sanitizeKey(currentUser.username)}`);
+        const cb = snap => setFollowingSet(snap.val() || {});
+        ref.on('value', cb);
+        return () => ref.off('value', cb);
+    }, [currentUser && currentUser.username]);
+    useEffect(() => {
+        if (!currentUser) { setSavedSet({}); return; }
+        const ref = db.ref(`savedPosts/${sanitizeKey(currentUser.username)}`);
+        const cb = snap => setSavedSet(snap.val() || {});
+        ref.on('value', cb);
+        return () => ref.off('value', cb);
+    }, [currentUser && currentUser.username]);
+    let list = posts.slice();
+    if (activeHashtag) list = list.filter(p => feedExtractHashtags(p.text).map(h => h.toLowerCase()).includes(activeHashtag.toLowerCase()));
+    if (sortMode === 'following') list = list.filter(p => followingSet[sanitizeKey(p.authorUsername || '')] || (currentUser && p.authorUsername === currentUser.username));
+    if (sortMode === 'saved') list = list.filter(p => savedSet[p.id]);
+    if (sortMode === 'trending') {
+        const weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
+        list = list.filter(p => (p.date || 0) >= weekAgo).sort((a, b) => ((b.likes || 0) + (b.commentCount || 0) * 2) - ((a.likes || 0) + (a.commentCount || 0) * 2));
+    } else {
+        list.sort((a, b) => (b.date || 0) - (a.date || 0));
+    }
+    const sortTabs = [['latest', 'الأحدث'], ['following', 'أصدقائي'], ['trending', 'الرائج'], ['saved', 'المحفوظ']];
+    return React.createElement("div", { className: "max-w-2xl mx-auto space-y-4" },
+        React.createElement("h2", { className: "font-black text-xl text-white flex items-center gap-2" }, React.createElement(Icon, { name: "messageCircle", className: "w-5 h-5 text-accent-cyan" }), "الفيد"),
+        React.createElement(FeedComposer, { currentUser: currentUser, titles: titles, onOpenAuth: onOpenAuth }),
+        React.createElement("div", { className: "flex items-center gap-2 flex-wrap" },
+            sortTabs.map(([k, l]) => React.createElement("button", { key: k, onClick: () => setSortMode(k), className: `px-3.5 py-1.5 rounded-xl text-[11px] font-bold transition ${sortMode === k ? 'bg-accent-cyan text-glass-950' : 'glass-card text-slate-400 hover:text-white'}` }, l)),
+            activeHashtag && React.createElement("button", { onClick: () => setActiveHashtag('') }, React.createElement("span", { className: "px-3 py-1.5 rounded-xl text-[11px] font-bold bg-fuchsia-500/20 text-fuchsia-300 flex items-center gap-1" }, `#${activeHashtag}`, React.createElement(Icon, { name: "x", className: "w-3 h-3" })))),
+        loading ? React.createElement("p", { className: "text-sm text-slate-500 font-medium text-center py-10" }, "جارٍ التحميل...")
+            : list.length === 0 ? React.createElement("p", { className: "text-sm text-slate-500 font-medium text-center py-10" }, "لا توجد منشورات بعد — كن أول من ينشر!")
+                : list.map(p => React.createElement(FeedPostCard, {
+                    key: p.id, post: p, currentUser: currentUser, isSaved: !!savedSet[p.id],
+                    onOpenAuth: onOpenAuth, onOpenTitle: onOpenTitle, onOpenProfile: onOpenProfile,
+                    onHashtag: setActiveHashtag, onDeleted: id => setPosts(prev => prev.filter(x => x.id !== id)),
+                })));
+}
+
 function ListsView({ currentUser, titles, onOpen, onOpenAuth }) {
     const [lists, setLists] = useState(null);
     const [showSkeleton, setShowSkeleton] = useState(false);
@@ -7600,8 +7945,10 @@ function AdminContentForm({ initial, defaultType, onDone }) {
             payload.subtitleOffset = Number(form.subtitleOffset) || 0;
             payload.cinemanaId = String(form.cinemanaId || '').trim();
             payload.playbackProvider = payload.cinemanaId ? 'cinemana' : (isVidApiUrl(form.videoUrl) ? 'vidapi' : (form.playbackProvider || ''));
-            // نخزن رابط/جودات سينمانا التي جُلبت أثناء الرفع. هكذا يكون server.js
-            // مطلوبًا أثناء السحب/التجديد فقط، وليس شرطًا لكل مشاهدة لاحقة.
+            if (payload.cinemanaId) {
+                payload.videoUrl = '';
+                payload.videoSources = [];
+            }
             payload.trimStart = Number(form.trimStart) || 0;
             payload.trimEnd = Number(form.trimEnd) || 0;
             payload.introStart = Number(form.introStart) || 0;
@@ -7622,8 +7969,15 @@ function AdminContentForm({ initial, defaultType, onDone }) {
                     trimStart: Number(e.trimStart) || 0, trimEnd: Number(e.trimEnd) || 0, introStart: Number(e.introStart) || 0, introEnd: Number(e.introEnd) || 0, fitMobile: e.fitMobile || 'contain', fitDesktop: e.fitDesktop || 'contain', crop: e.crop || {}, finality: e.finality || 'none'
                 }))
             }));
-            // لا نمسح روابط الحلقات المرتبطة بسينمانا؛ enrichTmdbSeasonsWithCinemana
-            // جلبها أثناء السحب كي تبقى قابلة للتشغيل بعد إيقاف server.js.
+            payload.seasons.forEach(s => {
+                (s.episodes || []).forEach(e => {
+                    if (e.cinemanaId) {
+                        e.videoUrl = '';
+                        e.videoSources = [];
+                        e.playbackProvider = 'cinemana';
+                    }
+                });
+            });
             payload.videoUrl = '';
         }
         if (payload.status === 'published') {
@@ -8188,7 +8542,7 @@ function getSubtitleProgress(title) {
     const episodes = (title.seasons || []).flatMap(se => Array.isArray(se.episodes) ? se.episodes : []);
     return { done: episodes.filter(ep => normalizeSubtitleUrl(ep.subtitleUrl || '')).length, total: episodes.length };
 }
-/* ═════════ سحب جماعي: أفلام / مسلسلات / أنمي ═════════
+/* ═════════ سحب جماعي: 1000 فيلم / 1000 مسلسل / 1000 أنمي ═════════
    يعتمد بالكامل على دوال الموقع الموجودة (TMDB + OMDb + سينمانا + محرك الترجمة)
    بدون تغيير أو حذف أي API. الحفظ بنفس شكل الحفظ اليدوي من نموذج الرفع. */
 const BULK = { running: false, stop: false, kind: '', current: '', stats: null, log: [], listeners: new Set(), titles: [], user: null };
@@ -8209,11 +8563,11 @@ function bulkLoadTried(key) {
 function bulkSaveTried(key, set) {
     try { localStorage.setItem('cinadam_bulk_' + key, JSON.stringify(Array.from(set).slice(-20000))); } catch (_) { }
 }
-// فهرس الأعمال الموجودة حتى لا نكرر عملًا موجودًا (بالمعرّف أو بالاسم+السنة)
+// فهرس الأعمال الموجودة حتى لا نكرر عملًا موجودًا (بالمعرّف أو بالاسم+السنة+النوع)
 function bulkIndexTitles(titles) {
     const ids = new Set(), names = new Set();
     (titles || []).forEach(t => {
-        const k = t.type === 'movie' ? 'm' : (t.type === 'anime' ? 'a' : 's');
+        const k = t.type || 'movie';
         [t.sourceId, t.imdbId, t.tmdbId].forEach(v => {
             v = String(v || '').toLowerCase();
             if (v) ids.add(/^tt\d+$/.test(v) ? v : `${k}:${v}`);
@@ -8232,26 +8586,24 @@ function bulkMarkSaved(index, k, payload) {
     });
     index.names.add(`${bulkNorm(payload.name)}|${payload.year || ''}|${k}`);
 }
-async function bulkTmdbPage(kind, sort, page) {
-    const media = kind === 'movie' ? 'movie' : 'tv';
+// media: 'movie' | 'tv' — الشكل الفعلي بـ TMDB. isAnime: يضيف فلتر أنيميشن يابانية.
+async function bulkTmdbPage(media, sort, page, isAnime) {
     const today = new Date().toISOString().slice(0, 10);
     const params = { language: 'en-US', page: String(page), include_adult: 'false' };
+    if (isAnime) { params.with_genres = '16'; params.with_origin_country = 'JP'; }
+    const voteFloorMovie = isAnime ? 20 : (sort === 'top' ? 1000 : sort === 'new' ? 50 : 100);
+    const voteFloorTv = isAnime ? 10 : (sort === 'top' ? 300 : sort === 'new' ? 20 : 50);
     if (sort === 'top') {
         params.sort_by = 'vote_average.desc';
-        params['vote_count.gte'] = media === 'movie' ? '1000' : '300';
+        params['vote_count.gte'] = String(media === 'movie' ? voteFloorMovie : voteFloorTv);
     } else if (sort === 'new') {
         params.sort_by = media === 'movie' ? 'primary_release_date.desc' : 'first_air_date.desc';
-        params['vote_count.gte'] = media === 'movie' ? '50' : '20';
+        params['vote_count.gte'] = String(media === 'movie' ? voteFloorMovie : voteFloorTv);
     } else {
         params.sort_by = 'popularity.desc';
-        params['vote_count.gte'] = media === 'movie' ? '100' : '50';
+        params['vote_count.gte'] = String(media === 'movie' ? voteFloorMovie : voteFloorTv);
     }
     if (media === 'movie') params['primary_release_date.lte'] = today; else params['first_air_date.lte'] = today;
-    if (kind === 'anime') {
-        // TMDB لا يملك media type مستقل للأنمي؛ نأخذ TV Animation الياباني ونحفظه type=anime.
-        params.with_genres = '16';
-        params.with_original_language = 'ja';
-    }
     let lastErr = null;
     for (let i = 0; i < 3; i++) {
         try {
@@ -8267,7 +8619,7 @@ function bulkPickCinemana(list, names, year) {
     const wy = parseInt(year, 10);
     let best = null, bestScore = 0;
     for (const r of (list || [])) {
-        const cands = [r.en_title, r.title, r.name, r.ar_title, r.original_title].map(bulkNorm).filter(Boolean);
+        const cands = [cinemanaTitle(r), r.original_title, r.original_name].map(bulkNorm).filter(Boolean);
         if (!cands.some(c => wanted.includes(c))) continue;
         const ry = parseInt(cinemanaYear(r), 10);
         let score = 2;
@@ -8279,10 +8631,10 @@ function bulkPickCinemana(list, names, year) {
     }
     return bestScore >= 2 ? best : null;
 }
-async function bulkFindCinemana(names, kind, year) {
+async function bulkFindCinemana(names, cinType, year) {
     const uniq = Array.from(new Set(names.map(n => String(n || '').trim()).filter(Boolean)));
     for (const nm of uniq) {
-        const list = await cinemanaSearch(nm, kind === 'movie' ? 'movie' : (kind === 'anime' ? 'anime' : 'tv'));
+        const list = await cinemanaSearch(nm, cinType);
         const hit = bulkPickCinemana(list, uniq, year);
         if (hit) return hit;
     }
@@ -8297,33 +8649,36 @@ function bulkSeasonsPayload(seasons) {
         episodes: (s.episodes || []).map(e => {
             const linked = !!e.cinemanaId;
             return {
-                number: Number(e.number) || 1, title: (e.title || '').trim(),
-                // الرابط والجودات تُحفظ الآن حتى لا يحتاج المستخدم server.js وقت المشاهدة.
-                videoUrl: normalizeVideoUrl((e.videoUrl || '').trim()),
-                videoSources: normalizeVideoSources(e.videoSources),
+                ...e,
+                number: Number(e.number) || 1,
+                title: (e.title || '').trim(),
+                videoUrl: linked ? '' : normalizeVideoUrl((e.videoUrl || '').trim()),
+                videoSources: linked ? [] : normalizeVideoSources(e.videoSources),
                 playbackProvider: linked ? 'cinemana' : (e.playbackProvider || (isVidApiUrl(e.videoUrl) ? 'vidapi' : '')),
-                subtitleUrl: normalizeSubtitleUrl(e.subtitleUrl || ''), subtitlePublicUrl: String(e.subtitlePublicUrl || '').trim(),
-                subtitleOffset: Number(e.subtitleOffset) || 0, cinemanaId: String(e.cinemanaId || '').trim(),
-                imdb: (e.imdb || '').trim(), tmdbRating: (e.tmdbRating || '').trim(), rt: (e.rt || '').trim(),
-                trimStart: Number(e.trimStart) || 0, trimEnd: Number(e.trimEnd) || 0, introStart: Number(e.introStart) || 0, introEnd: Number(e.introEnd) || 0,
-                fitMobile: e.fitMobile || 'contain', fitDesktop: e.fitDesktop || 'contain', crop: e.crop || {}, finality: e.finality || 'none'
+                subtitleUrl: normalizeSubtitleUrl(e.subtitleUrl || ''),
+                subtitlePublicUrl: String(e.subtitlePublicUrl || '').trim(),
+                subtitleOffset: Number(e.subtitleOffset) || 0,
+                cinemanaId: String(e.cinemanaId || '').trim(),
             };
         })
     }));
 }
-function bulkBasePayload(kind, imp, status) {
-    const p = imp.patch || {};
+function bulkBasePayload(type, imp, status) {
+    const p = Object.assign({}, imp.patch || {});
+    delete p.genresText; delete p.seasons; delete p.type;
     return {
-        name: String(p.name || '').trim(),
-        type: kind === 'movie' ? 'movie' : (kind === 'anime' ? 'anime' : 'series'),
+        ...p,
+        name: String((imp.patch && imp.patch.name) || '').trim(),
+        type: type,
         year: Number(p.year) || null,
-        genres: String(p.genresText || '').split(',').map(s => s.trim()).filter(Boolean),
+        genres: String((imp.patch && imp.patch.genresText) || '').split(',').map(x => x.trim()).filter(Boolean),
         poster: String(p.poster || '').trim(),
         backdrop: String(p.backdrop || '').trim(),
         description: String(p.description || '').trim(),
         director: String(p.director || '').trim(),
         writer: String(p.writer || '').trim(),
         imdbRating: String(p.imdbRating || '').trim(),
+        runtimeMinutes: Number(p.runtimeMinutes) || 0,
         rtRating: '',
         featured: false,
         status: status === 'draft' ? 'draft' : 'published',
@@ -8335,22 +8690,22 @@ function bulkBasePayload(kind, imp, status) {
         views: 0,
     };
 }
-// يرجع: { result: 'saved' | 'skip' | 'dup' , note }
-async function bulkProcessItem(kind, item, opts, ctx) {
-    const isMovie = kind === 'movie';
-    const isAnime = kind === 'anime';
+// type: 'movie' | 'series' | 'anime' (يُحفظ كما هو بحقل type). shape: 'movie' | 'series' — شكل TMDB الفعلي.
+async function bulkProcessItem(type, shape, item, opts, ctx) {
+    const isMovie = shape === 'movie';
     const media = isMovie ? 'movie' : 'tv';
     const tmdbId = String(item.id);
     const enName = isMovie ? item.title : item.name;
     const origName = isMovie ? item.original_title : item.original_name;
     const year = String((isMovie ? item.release_date : item.first_air_date) || '').slice(0, 4);
-    if (bulkIsDup(ctx.index, isMovie ? 'm' : (isAnime ? 'a' : 's'), tmdbId, enName, year)) return { result: 'dup' };
+    if (bulkIsDup(ctx.index, type, tmdbId, enName, year)) return { result: 'dup' };
 
     // 1) سينمانا أولًا: نتجنب صرف طلبات TMDB/OMDb على أعمال غير متوفرة للمشاهدة
+    const cinType = type === 'anime' ? 'anime' : (isMovie ? 'movie' : 'tv');
     bulkSetCurrent(`${enName} — البحث في سينمانا...`);
     let cin = null, cinemanaEpisodesList = [];
     try {
-        cin = await bulkFindCinemana([enName, origName], kind, year);
+        cin = await bulkFindCinemana([enName, origName], cinType, year);
         ctx.cinErrors = 0;
     } catch (e) {
         ctx.cinErrors = (ctx.cinErrors || 0) + 1;
@@ -8373,7 +8728,7 @@ async function bulkProcessItem(kind, item, opts, ctx) {
 
     // 2) بيانات كاملة: بوستر/خلفية/وصف/نوع/مخرج/كاتب/تقييم IMDb/مواسم وحلقات وتقييماتها
     bulkSetCurrent(`${enName} — جلب البيانات والتقييمات...`);
-    const imp = await importFromTmdb(`https://www.themoviedb.org/${media}/${tmdbId}`, isMovie ? 'movie' : (isAnime ? 'anime' : 'series'), {
+    const imp = await importFromTmdb(`https://www.themoviedb.org/${media}/${tmdbId}`, isMovie ? 'movie' : 'series', {
         withEpisodes: !isMovie,
         onProgress: m => bulkSetCurrent(`${enName} — ${m}`),
     });
@@ -8383,21 +8738,21 @@ async function bulkProcessItem(kind, item, opts, ctx) {
         bulkLog('تنبيه: OMDb ما رجّع تقييم IMDb لبعض الأعمال (غالبًا انتهى الحد اليومي للمفتاح المجاني). الأعمال تنحفظ والتقييم يبقى فارغ.', 'warn');
     }
 
-    let payload = bulkBasePayload(kind, imp, opts.status);
+    let payload = bulkBasePayload(type, imp, opts.status);
     if (!payload.name) throw new Error('بدون اسم من TMDB');
     if (!payload.imdbRating) ctx.stats.noRating++;
 
     if (isMovie) {
         Object.assign(payload, {
-            videoUrl: movieSources.length ? movieSources[0].url : '',
-            videoSources: movieSources,
+            videoUrl: '', videoSources: [],
             subtitleUrl: '', subtitlePublicUrl: '', subtitleOffset: 0,
             cinemanaId: nb, playbackProvider: nb ? 'cinemana' : '',
             trimStart: 0, trimEnd: 0, introStart: 0, introEnd: 0, fitMobile: 'contain', fitDesktop: 'contain', crop: {},
             seasons: [],
         });
+        if (!nb && movieSources.length) { payload.videoSources = movieSources; payload.videoUrl = movieSources[0].url; }
     } else {
-        let seasons = imp.patch.seasons || [];
+        let seasons = (imp.patch && imp.patch.seasons) || [];
         if (nb && cinemanaEpisodesList.length) {
             seasons = await enrichTmdbSeasonsWithCinemana(seasons, cinemanaEpisodesList, m => bulkSetCurrent(`${enName} — ${m}`));
         }
@@ -8427,26 +8782,28 @@ async function bulkProcessItem(kind, item, opts, ctx) {
     delete payload._linked; delete payload._total;
 
     await db.ref('titles').push(payload);
-    bulkMarkSaved(ctx.index, isMovie ? 'm' : (isAnime ? 'a' : 's'), payload);
+    bulkMarkSaved(ctx.index, type, payload);
     return { result: 'saved', name: payload.name, year: payload.year, linked: linkedCount, total: totalCount };
 }
-async function bulkRun(kind, opts) {
+async function bulkRun(type, opts) {
     if (BULK.running) return;
-    BULK.running = true; BULK.stop = false; BULK.kind = kind; BULK.current = '';
+    const shape = opts.shape || (type === 'movie' ? 'movie' : 'series');
+    BULK.running = true; BULK.stop = false; BULK.kind = type; BULK.current = '';
     BULK.stats = { saved: 0, skipped: 0, dup: 0, failed: 0, scanned: 0, noRating: 0, subFail: 0, target: opts.target };
     BULK.log = [];
     bulkEmit();
-    const label = kind === 'movie' ? 'أفلام' : (kind === 'anime' ? 'أنميات' : 'مسلسلات');
-    const stateKey = `${kind}_${opts.sort}`;
+    const label = TYPE_PLURAL[type] || type;
+    const stateKey = `${type}_${shape}_${opts.sort}`;
     const tried = opts.restart ? new Set() : bulkLoadTried(stateKey);
     const ctx = { index: bulkIndexTitles(BULK.titles), stats: BULK.stats, cinErrors: 0, omdbWarned: false };
     bulkLog(`بدأ سحب ${opts.target} من ${label}...`, 'ok');
+    const media = shape === 'movie' ? 'movie' : 'tv';
     let page = 1, totalPages = 500, exhausted = false, inflight = 0;
     const queue = [];
     let pageLock = Promise.resolve();
     const loadMore = async () => {
         if (page > totalPages) { exhausted = true; return; }
-        const d = await bulkTmdbPage(kind, opts.sort, page);
+        const d = await bulkTmdbPage(media, opts.sort, page, type === 'anime');
         totalPages = d.totalPages;
         page++;
         d.results.forEach(it => { if (it && it.id && !tried.has(String(it.id))) queue.push(it); });
@@ -8475,7 +8832,7 @@ async function bulkRun(kind, opts) {
                 BULK.stats.scanned++;
                 let r;
                 try {
-                    r = await bulkProcessItem(kind, item, opts, ctx);
+                    r = await bulkProcessItem(type, shape, item, opts, ctx);
                 } catch (e) {
                     if (e && e.cinProxy) {
                         if (ctx.cinErrors >= 5) {
@@ -8486,7 +8843,7 @@ async function bulkRun(kind, opts) {
                         continue;
                     }
                     BULK.stats.failed++;
-                    bulkLog(`فشل: ${(kind === 'movie' ? item.title : item.name) || item.id} — ${e && e.message ? e.message : 'خطأ'}`, 'err');
+                    bulkLog(`فشل: ${(shape === 'movie' ? item.title : item.name) || item.id} — ${e && e.message ? e.message : 'خطأ'}`, 'err');
                     tried.add(String(item.id));
                     bulkSaveTried(stateKey, tried);
                     inflight--;
@@ -8496,16 +8853,15 @@ async function bulkRun(kind, opts) {
                 bulkSaveTried(stateKey, tried);
                 if (r.result === 'saved') {
                     BULK.stats.saved++;
-                    const extra = kind === 'movie' ? '' : ` — ${r.linked}/${r.total} حلقة مربوطة`;
+                    const extra = shape === 'movie' ? '' : ` — ${r.linked}/${r.total} حلقة مربوطة`;
                     bulkLog(`✓ ${r.name} (${r.year || '—'})${extra}`, 'ok');
                 } else if (r.result === 'dup') {
                     BULK.stats.dup++;
                 } else {
                     BULK.stats.skipped++;
-                    bulkLog(`تخطي: ${(kind === 'movie' ? item.title : item.name)} — ${r.note}`, '');
+                    bulkLog(`تخطي: ${(shape === 'movie' ? item.title : item.name)} — ${r.note}`, '');
                 }
             } catch (e) {
-                // خطأ من جلب صفحة TMDB نفسها
                 BULK.stop = true;
                 bulkLog('توقف السحب: ' + (e && e.message ? e.message : 'خطأ في TMDB'), 'err');
             }
@@ -8515,7 +8871,7 @@ async function bulkRun(kind, opts) {
         }
     };
     try {
-        const n = Math.max(1, Math.min(kind === 'movie' ? 4 : 2, Number(opts.workers) || 1));
+        const n = Math.max(1, Math.min(shape === 'movie' ? 4 : 2, Number(opts.workers) || 1));
         await Promise.all(Array.from({ length: n }, () => worker()));
     } finally {
         const s = BULK.stats;
@@ -8537,6 +8893,7 @@ function BulkImportPanel({ titles, currentUser }) {
     const [requireCinemana, setRequireCinemana] = useState(true);
     const [requireSubtitle, setRequireSubtitle] = useState(false);
     const [workers, setWorkers] = useState(2);
+    const [animeShape, setAnimeShape] = useState('series');
     BULK.titles = titles || [];
     BULK.user = currentUser;
     useEffect(() => {
@@ -8550,12 +8907,13 @@ function BulkImportPanel({ titles, currentUser }) {
         window.addEventListener('beforeunload', warn);
         return () => window.removeEventListener('beforeunload', warn);
     }, [BULK.running]);
-    const start = (kind, restart) => {
-        const label = kind === 'movie' ? 'فيلم' : (kind === 'anime' ? 'أنمي' : 'مسلسل');
+    const start = (type, restart) => {
+        const shape = type === 'anime' ? animeShape : (type === 'movie' ? 'movie' : 'series');
         const n = Math.max(1, Math.min(5000, Number(target) || 1000));
-        const heavy = kind === 'movie' ? '' : '\nملاحظة: المسلسلات والأنمي أبطأ (كل حلقة تنجلب بياناتها وتقييمها وترجمتها).';
-        if (!window.confirm(`سيتم سحب ${n} ${label} (بوستر + خلفية + وصف + تقييم + ${kind === 'movie' ? 'رابط سينمانا' : 'مواسم وحلقات'}${subtitles ? ' + ترجمة عربية' : ''}) وحفظها مباشرة في الموقع.${heavy}\nلا تغلق الصفحة أثناء السحب. متابعة؟`)) return;
-        bulkRun(kind, { target: n, sort, status, subtitles, requireCinemana, requireSubtitle, workers, restart: !!restart });
+        const label = TYPE_LABELS[type] || type;
+        const heavy = shape === 'movie' ? '' : '\nملاحظة: الأعمال ذات الحلقات أبطأ بكثير (كل حلقة تنجلب بياناتها وتقييمها وترجمتها).';
+        if (!window.confirm(`سيتم سحب ${n} ${label} (بوستر + خلفية + وصف + تقييم + ${shape === 'movie' ? 'رابط سينمانا' : 'مواسم وحلقات'}${subtitles ? ' + ترجمة عربية' : ''}) وحفظها مباشرة في الموقع.${heavy}\nلا تغلق الصفحة أثناء السحب. متابعة؟`)) return;
+        bulkRun(type, { target: n, sort, status, subtitles, requireCinemana, requireSubtitle, workers, restart: !!restart, shape });
     };
     const s = BULK.stats;
     const running = BULK.running;
@@ -8590,6 +8948,11 @@ function BulkImportPanel({ titles, currentUser }) {
                         React.createElement("option", { value: "published", className: "bg-glass-950" }, "منشور"),
                         React.createElement("option", { value: "draft", className: "bg-glass-950" }, "مسودة"))),
                 React.createElement("div", null,
+                    React.createElement("label", { className: "text-[11px] font-bold text-slate-300 block mb-1" }, "شكل الأنمي"),
+                    React.createElement("select", { value: animeShape, disabled: running, onChange: e => setAnimeShape(e.target.value), className: inputCls },
+                        React.createElement("option", { value: "series", className: "bg-glass-950" }, "مسلسلات أنمي"),
+                        React.createElement("option", { value: "movie", className: "bg-glass-950" }, "أفلام أنمي"))),
+                React.createElement("div", null,
                     React.createElement("label", { className: "text-[11px] font-bold text-slate-300 block mb-1" }, "عدد المعالجات بنفس الوقت"),
                     React.createElement("select", { value: workers, disabled: running, onChange: e => setWorkers(Number(e.target.value)), className: inputCls },
                         [1, 2, 3, 4].map(n => React.createElement("option", { key: n, value: n, className: "bg-glass-950" }, n))))),
@@ -8600,7 +8963,7 @@ function BulkImportPanel({ titles, currentUser }) {
             React.createElement("div", { className: "flex flex-wrap gap-2.5 mb-3" },
                 React.createElement("button", { type: "button", disabled: running, onClick: () => start('movie'), className: "px-5 py-2.5 rounded-xl bg-accent-red hover:bg-accent-redHover text-white text-xs font-bold transition disabled:opacity-40" }, `سحب ${Number(target) || 1000} فيلم`),
                 React.createElement("button", { type: "button", disabled: running, onClick: () => start('series'), className: "px-5 py-2.5 rounded-xl bg-accent-cyan text-glass-950 text-xs font-bold hover:brightness-110 transition disabled:opacity-40" }, `سحب ${Number(target) || 1000} مسلسل`),
-                React.createElement("button", { type: "button", disabled: running, onClick: () => start('anime'), className: "px-5 py-2.5 rounded-xl bg-accent-purple text-white text-xs font-bold hover:brightness-110 transition disabled:opacity-40" }, `سحب ${Number(target) || 1000} أنمي`),
+                React.createElement("button", { type: "button", disabled: running, onClick: () => start('anime'), className: "px-5 py-2.5 rounded-xl bg-fuchsia-500 text-white text-xs font-bold hover:brightness-110 transition disabled:opacity-40" }, `سحب ${Number(target) || 1000} أنمي`),
                 running && React.createElement("button", { type: "button", onClick: () => { BULK.stop = true; bulkLog('جاري الإيقاف بعد إنهاء الأعمال الجارية...', 'warn'); }, className: "px-5 py-2.5 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-300 text-xs font-bold hover:bg-rose-500/30 transition" }, "إيقاف"),
                 !running && React.createElement("button", { type: "button", onClick: () => start('movie', true), title: "يمسح قائمة الأعمال المتخطّاة ويبدأ الأفلام من الأول", className: "px-3 py-2.5 rounded-xl glass-card border border-white/10 text-slate-300 text-[11px] font-bold hover:text-white transition" }, "إعادة الأفلام من الأول"),
                 !running && React.createElement("button", { type: "button", onClick: () => start('series', true), title: "يمسح قائمة الأعمال المتخطّاة ويبدأ المسلسلات من الأول", className: "px-3 py-2.5 rounded-xl glass-card border border-white/10 text-slate-300 text-[11px] font-bold hover:text-white transition" }, "إعادة المسلسلات من الأول"),
@@ -8613,7 +8976,7 @@ function BulkImportPanel({ titles, currentUser }) {
                 running && BULK.current && React.createElement("p", { className: "text-[11px] text-accent-cyan font-bold mb-2 truncate" }, BULK.current),
                 React.createElement("div", { className: "max-h-52 overflow-y-auto rounded-xl bg-glass-950/60 border border-white/5 p-2.5 space-y-1" },
                     BULK.log.map((l, i) => React.createElement("p", { key: l.t + '-' + i, className: `text-[11px] font-medium ${l.tone === 'ok' ? 'text-emerald-400' : l.tone === 'warn' ? 'text-amber-400' : l.tone === 'err' ? 'text-rose-400' : 'text-slate-400'}` }, l.msg)))),
-            React.createElement("p", { className: "text-[10px] text-slate-500 mt-3 leading-relaxed" }, "يحتاج server.js شغّال وشبكة Earthlink (سينمانا) أثناء السحب فقط. بعد حفظ روابط الفيديو في Firebase تقدر تطفيه وتبقى المشاهدة تستخدم الروابط المحفوظة. يمكنك الإيقاف ثم المتابعة لاحقًا: الأعمال المنتهية تُتخطّى تلقائيًا. تقييم IMDb يجي من OMDb (مفتاحه المجاني محدود يوميًا)."))));
+            React.createElement("p", { className: "text-[10px] text-slate-500 mt-3 leading-relaxed" }, "يحتاج server.js شغّال وشبكة Earthlink (سينمانا). يمكنك الإيقاف ثم المتابعة لاحقًا: الأعمال المنتهية تُتخطّى تلقائيًا. تقييم IMDb يجي من OMDb (مفتاحه المجاني محدود يوميًا)."))));
 }
 
 function AdminPanel({ currentUser, titles, onOpenAuth, moderators }) {
@@ -8631,6 +8994,24 @@ function AdminPanel({ currentUser, titles, onOpenAuth, moderators }) {
         logAuditAction(currentUser, 'حذف عمل', t ? t.name : id);
         showToast('تم حذف العمل بنجاح');
         setDeleteTarget(null);
+    };
+    const handleDeleteAll = async () => {
+        const list = titles.filter(t => t.type === contentType);
+        if (!list.length) { showToast('ماكو أعمال لحذفها بهذا التصنيف'); return; }
+        const sure = window.prompt(`سيتم حذف ${list.length} من ${TYPE_PLURAL[contentType]} نهائيًا ولا يمكن التراجع عن هذا.\nاكتب كلمة "حذف" بالضبط للتأكيد:`);
+        if (sure !== 'حذف') { if (sure !== null) showToast('تم الإلغاء — الكلمة غير مطابقة'); return; }
+        showToast(`جاري حذف ${list.length} من ${TYPE_PLURAL[contentType]}...`);
+        let done = 0, failed = 0;
+        for (const t of list) {
+            try {
+                await db.ref(`titles/${t.id}`).remove();
+                await db.ref(`comments/${t.id}`).remove();
+                await db.ref(`ratings/${t.id}`).remove();
+                done++;
+            } catch (e) { failed++; }
+        }
+        logAuditAction(currentUser, `حذف الكل (${TYPE_PLURAL[contentType]})`, `${done} عمل${failed ? ' — فشل حذف ' + failed : ''}`);
+        showToast(failed ? `تم حذف ${done}، وفشل حذف ${failed}` : `تم حذف ${done} من ${TYPE_PLURAL[contentType]} بنجاح`);
     };
     const togglePublish = async (t) => {
         const willPublish = t.status !== 'published';
@@ -8688,6 +9069,9 @@ function AdminPanel({ currentUser, titles, onOpenAuth, moderators }) {
                     "\u0631\u0641\u0639 ",
                     TYPE_LABELS[contentType],
                     " \u062C\u062F\u064A\u062F"),
+                isFullAdmin && titles.filter(t => t.type === contentType).length > 0 && React.createElement("button", { onClick: handleDeleteAll, className: "flex items-center gap-2 px-5 py-3 rounded-2xl bg-rose-500/15 border border-rose-500/40 hover:bg-rose-500/25 font-bold text-sm text-rose-300 hover:text-rose-200 transition" },
+                    React.createElement(Icon, { name: "trash", className: "w-4 h-4" }),
+                    `\u062D\u0630\u0641 \u0643\u0644 ${TYPE_PLURAL[contentType]} (${titles.filter(t => t.type === contentType).length})`),
                 React.createElement("div", { className: "relative flex-1 min-w-[180px]" },
                     React.createElement(Icon, { name: "search", className: "w-4 h-4 absolute top-1/2 -translate-y-1/2 right-3.5 text-slate-400" }),
                     React.createElement("input", { value: query, onChange: e => setQuery(e.target.value), placeholder: "\u0628\u062D\u062B \u0636\u0645\u0646 \u0647\u0630\u0627 \u0627\u0644\u0642\u0633\u0645...", className: "w-full bg-glass-900 border border-white/10 rounded-2xl py-2.5 pr-10 pl-4 text-sm text-slate-100 outline-none focus:border-accent-cyan transition shadow-inner" }))),
@@ -9158,7 +9542,7 @@ function App() {
         });
     }, []);
     const setView = (v) => {
-        const allowedViews = new Set(['home','movie','series','anime','lists','requests','settings','profile','admin']);
+        const allowedViews = new Set(['home','movie','series','anime','feed','lists','requests','settings','profile','admin']);
         if (!allowedViews.has(v)) v = 'home';
         if (v === 'admin') {
             if (!currentUser || !(currentUser.username === 'mavilovelife' || currentUser.isModerator)) {
@@ -9279,7 +9663,7 @@ function App() {
         React.createElement(Header, { currentUser: currentUser, view: view, setView: setView, search: search, setSearch: setSearch, onOpenAccount: () => setAccountSheet(true), onOpenProfile: openProfile, onOpenTitleFromNotif: (id) => { const t = titles.find(x => x.id === id && x.status === 'published'); if (t)
                 setActiveTitle(t); } }),
         React.createElement("main", { className: "flex-1 max-w-7xl w-full mx-auto px-4 py-6 md:py-8" },
-            React.createElement("div", { key: searching ? 'search' : view, className: "page-fade-in" }, searching ? (React.createElement(TypeGrid, { title: `نتائج البحث عن "${search}"`, items: mainList, onOpen: setActiveTitle, emptyText: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0646\u062A\u0627\u0626\u062C \u0645\u0637\u0627\u0628\u0642\u0629.", watchedMap: watched })) : view === 'home' ? (React.createElement(HomeView, { items: published, onOpen: openTitleFromContinue, watchedMap: watched, watchProgress: watchProgress })) : (view === 'movie' || view === 'series' || view === 'anime') ? (React.createElement(TypeGrid, { title: TYPE_PLURAL[view], items: published.filter(t => t.type === view), onOpen: setActiveTitle, showGenreFilter: true, emptyText: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0623\u0639\u0645\u0627\u0644 \u0641\u064A \u0647\u0630\u0627 \u0627\u0644\u0642\u0633\u0645 \u0628\u0639\u062F.", watchedMap: watched })) : view === 'lists' ? (React.createElement(ListsView, { currentUser: currentUser, titles: published, onOpen: setActiveTitle, onOpenAuth: setAuthModal })) : view === 'requests' ? (React.createElement(RequestsView, { currentUser: currentUser, onOpenAuth: setAuthModal })) : view === 'settings' ? (React.createElement(SettingsView, { currentUser: currentUser, onUpdateName: handleUpdateName, onUpdateAvatar: handleUpdateAvatar, onOpenAuth: setAuthModal })) : view === 'profile' ? (React.createElement(ProfileView, { username: profileTarget, currentUser: currentUser, titles: published, onOpen: setActiveTitle, onOpenAuth: setAuthModal, onOpenProfile: openProfile })) : view === 'admin' ? (React.createElement(AdminPanel, { currentUser: currentUser, titles: titles, onOpenAuth: setAuthModal, moderators: moderators })) : null)),
+            React.createElement("div", { key: searching ? 'search' : view, className: "page-fade-in" }, searching ? (React.createElement(TypeGrid, { title: `نتائج البحث عن "${search}"`, items: mainList, onOpen: setActiveTitle, emptyText: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0646\u062A\u0627\u0626\u062C \u0645\u0637\u0627\u0628\u0642\u0629.", watchedMap: watched })) : view === 'home' ? (React.createElement(HomeView, { items: published, onOpen: openTitleFromContinue, watchedMap: watched, watchProgress: watchProgress })) : (view === 'movie' || view === 'series' || view === 'anime') ? (React.createElement(TypeGrid, { title: TYPE_PLURAL[view], items: published.filter(t => t.type === view), onOpen: setActiveTitle, showGenreFilter: true, emptyText: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0623\u0639\u0645\u0627\u0644 \u0641\u064A \u0647\u0630\u0627 \u0627\u0644\u0642\u0633\u0645 \u0628\u0639\u062F.", watchedMap: watched })) : view === 'feed' ? (React.createElement(FeedView, { currentUser: currentUser, titles: published, onOpenAuth: setAuthModal, onOpenTitle: (id) => { const t = published.find(x => x.id === id); if (t) setActiveTitle(t); }, onOpenProfile: openProfile })) : view === 'lists' ? (React.createElement(ListsView, { currentUser: currentUser, titles: published, onOpen: setActiveTitle, onOpenAuth: setAuthModal })) : view === 'requests' ? (React.createElement(RequestsView, { currentUser: currentUser, onOpenAuth: setAuthModal })) : view === 'settings' ? (React.createElement(SettingsView, { currentUser: currentUser, onUpdateName: handleUpdateName, onUpdateAvatar: handleUpdateAvatar, onOpenAuth: setAuthModal })) : view === 'profile' ? (React.createElement(ProfileView, { username: profileTarget, currentUser: currentUser, titles: published, onOpen: setActiveTitle, onOpenAuth: setAuthModal, onOpenProfile: openProfile })) : view === 'admin' ? (React.createElement(AdminPanel, { currentUser: currentUser, titles: titles, onOpenAuth: setAuthModal, moderators: moderators })) : null)),
         React.createElement(MobileBottomNav, { view: view, setView: setView }),
         React.createElement(ToastHost, null),
         activeTitle && (React.createElement(TitleModal, { title: activeTitle, allTitles: published, currentUser: currentUser, liked: likedIds.includes(activeTitle.id), getRole: getRole, onLike: () => toggleLike(activeTitle), onClose: () => { setActiveTitle(null); if (new URLSearchParams(location.search).get('t'))
